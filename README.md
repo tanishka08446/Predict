@@ -2,6 +2,14 @@
 
 Freshstock is a deployable, mobile-friendly inventory and expiry workspace. FastAPI serves the inventory and prediction APIs, SQLAlchemy stores data in SQLite, and the React/Vite frontend can be installed from a phone browser as a home-screen app.
 
+## Live Demo
+
+**[Open Freshstock AI on GitHub Pages](https://tanishka08446.github.io/Predict/)**
+
+The live demo opens with a clean, empty store—no sample products or batches. Add your own product and stock, then try AI expiry and FEFO sorting, temperature simulation, dynamic markdowns, sales, and the history log. The GitHub Pages version runs entirely in your browser and stores demo changes in that browser's local storage; data is not shared with other visitors or devices and may be removed if browser storage is cleared. Label images can be uploaded, but the static browser demo asks you to enter any text it cannot read manually.
+
+GitHub Pages automatically rebuilds and publishes the frontend when changes are pushed to `main`. The FastAPI/SQLite backend instructions below are for running a private, shared store deployment.
+
 ## Run locally
 
 Open two terminals from the repository root. Fresh installs start with an empty product catalog and no batches.

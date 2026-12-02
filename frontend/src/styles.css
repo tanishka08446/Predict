@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  --chart-grid: #e8eee9;
+  --chart-muted: #89968d;
+  --chart-hover: rgba(40, 75, 52, .05);
+  --chart-demand: #4f9a72;
+  --chart-remaining: #d59c50;
+  --color-main: 24 34 29;
+  --color-muted: 113 128 118;
+  --color-line: 230 236 231;
+  --color-panel: 255 255 255;
+  --color-subtle: 244 247 245;
+  --color-canvas: 246 248 246;
+}
+.dark { --chart-grid: #1e293b; --chart-muted: #94a3b8; --chart-hover: rgba(148, 163, 184, .08); --chart-demand: #34d399; --chart-remaining: #fbbf24; --color-main: 241 245 249; --color-muted: 148 163 184; --color-line: 30 41 59; --color-panel: 15 23 42; --color-subtle: 30 41 59; --color-canvas: 2 6 23; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+a { color: inherit; text-decoration: none; }
+
+@layer components {
+  .panel { @apply rounded-2xl border border-line bg-panel shadow-card; }
+  .section-label { @apply mb-3 px-3 text-[9px] font-bold uppercase tracking-[.16em] text-muted; }
+  .nav-item { @apply flex items-center gap-3 rounded-xl px-3 py-2.5 text-[12px] font-medium text-muted transition; }
+  .nav-item:hover { @apply bg-subtle text-main; }
+  .nav-item.active { @apply bg-forest/10 font-semibold text-forest dark:text-emerald-300; }
+  .nav-count { @apply ml-auto rounded-full bg-subtle px-2 py-0.5 text-[9px] text-muted; }
+  .icon-button { @apply relative grid h-9 w-9 place-items-center rounded-xl border border-line bg-panel text-muted transition hover:bg-subtle hover:text-main; }
+  .control { @apply rounded-lg border border-line bg-panel text-main outline-none transition focus:border-forest/40 focus:ring-2 focus:ring-forest/10; }
+}
+
+::selection { background: #d9f1e4; color: #194a38; }

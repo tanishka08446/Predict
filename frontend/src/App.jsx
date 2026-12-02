@@ -1,0 +1,457 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import AddStockModal from './AddStockModal.jsx'
+import AlertCenter from './AlertCenter.jsx'
+import AuthScreen from './AuthScreen.jsx'
+import HistoryPage from './HistoryPage.jsx'
+import InventoryCsvModal from './InventoryCsvModal.jsx'
+import RecordSaleModal from './RecordSaleModal.jsx'
+import {
+  Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Boxes, CalendarDays,
+  Check, ChevronDown, CircleHelp, Clock3, FileClock, LayoutDashboard, Leaf, LogOut, Moon, Package, RefreshCw, ShoppingCart, X,
+  RotateCcw, Search, Settings2, ShieldCheck, Sparkles, Sun, Thermometer, TrendingUp, Truck, Zap,
+} from 'lucide-react'
+
+const ForecastChart = lazy(() => import('./ForecastChart.jsx'))
+
+const DAY_MS = 86_400_000
+const localDateISO = (date = new Date()) => {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+  return local.toISOString().slice(0, 10)
+}
+const addDays = (days) => new Date(Date.now() + days * DAY_MS).toISOString().slice(0, 10)
+const formatDate = (value) => value ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date(`${value}T12:00:00`)) : '—'
+const money = (value) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(Number(value) || 0)
+const number = (value) => new Intl.NumberFormat('en-US').format(Number(value) || 0)
+
+const EMPTY_DASHBOARD = { batches: [], products: [], kpis: { batch_count: 0, product_count: 0, total_inventory_value: 0, at_risk_stock_value: 0, predicted_waste_reduction_savings: 0 } }
+
+function statusOf(batch) {
+  const risk = batch.waste_risk || {}
+  const wasteShare = (Number(risk.estimated_waste_units) || 0) / Math.max(1, Number(batch.quantity) || 1)
+  if (String(batch.status).toUpperCase() === 'CRITICAL' || Number(risk.days_remaining) <= 2 || wasteShare >= 0.55) return 'CRITICAL'
+  if (String(batch.status).toUpperCase() === 'AT_RISK' || risk.is_at_risk) return 'AT_RISK'
+  return 'HEALTHY'
+}
+
+function sellThrough(batch) {
+  return Math.max(0, Math.min(100, (Number(batch?.waste_risk?.predicted_sales) || 0) / Math.max(1, Number(batch?.quantity) || 1) * 100))
+}
+
+function makeChartData(batch) {
+  if (!batch) return []
+  const days = Math.max(1, Math.min(30, Number(batch.waste_risk?.days_remaining) || 1))
+  const forecast = batch.waste_risk?.daily_forecast?.length ? batch.waste_risk.daily_forecast : Array.from({ length: days }, (_, i) => ({ date: addDays(i), predicted_units: (Number(batch.waste_risk?.predicted_sales) || 0) / days }))
+  let remaining = Number(batch.quantity) || 0
+  return forecast.map((day) => {
+    const demand = Math.max(0, Number(day.predicted_units) || 0)
+    remaining = Math.max(0, remaining - demand)
+    return { date: formatDate(day.date), demand: Number(demand.toFixed(1)), remaining: Number(remaining.toFixed(1)) }
+  })
+}
+
+function Metric({ label, value, detail, icon: Icon, color, warning = false }) {
+  const tone = color.includes('amber') ? 'from-amber-400/20 to-amber-600/5 text-amber-700 dark:text-amber-300' : color.includes('teal') ? 'from-teal-400/20 to-teal-600/5 text-teal-700 dark:text-teal-300' : color.includes('sky') || color.includes('red') ? 'from-sky-400/20 to-sky-600/5 text-sky-700 dark:text-sky-300' : 'from-emerald-400/20 to-emerald-600/5 text-emerald-700 dark:text-emerald-300'
+  return <article className="panel relative overflow-hidden p-5 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-card-hover"><div className={`absolute -right-6 -top-8 h-24 w-24 rounded-full ${color} opacity-[.08] blur-2xl`} /><div className="relative flex items-start justify-between"><div><p className="text-xs font-medium text-muted">{label}</p><p className="mt-4 text-[27px] font-semibold tracking-[-.055em] tabular-nums text-main">{value}</p><p className="mt-1.5 text-[10px] text-muted">{detail}</p></div><span className={`grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br ${tone}`}><Icon size={18} /></span></div><div className="relative mt-5 flex items-center gap-1.5 border-t border-line pt-3 text-[10px]"><span className={`inline-flex items-center gap-0.5 font-semibold ${warning ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{warning ? <ArrowDownRight size={12} /> : <ArrowUpRight size={12} />}{warning ? 'FEFO priority' : 'Healthy trend'}</span><span className="text-muted">· AI monitored</span></div></article>
+}
+
+function Badge({ status }) {
+  const classes = status === 'CRITICAL' ? 'bg-red-500/10 text-red-600 ring-red-500/20 dark:text-red-400' : status === 'AT_RISK' ? 'bg-amber-500/10 text-amber-700 ring-amber-500/20 dark:text-amber-300' : 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/20 dark:text-emerald-300'
+  const dot = status === 'CRITICAL' ? 'bg-red-500' : status === 'AT_RISK' ? 'bg-amber-500' : 'bg-emerald-500'
+  const label = status === 'MARKDOWN_ACTIVE' ? 'MARKDOWN' : status
+  return <span title={status === 'MARKDOWN_ACTIVE' ? 'Recommended discount applied' : status} className={`inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-1 text-[8px] font-bold tracking-[.04em] ring-1 ring-inset sm:px-2 ${classes}`}><span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} /><span className="truncate">{label}</span></span>
+}
+
+function LiveDateTime({ reportDate, onReportDateChange }) {
+  const [now, setNow] = useState(() => new Date())
+  const dateInput = useRef(null)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 15_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const selectedDate = new Date(`${reportDate}T12:00:00`)
+  const dateLabel = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(selectedDate)
+  const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(now)
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
+
+  return <div className="flex flex-wrap items-center gap-2" aria-live="off">
+    <span className="relative inline-flex">
+      <button type="button" onClick={() => { const input = dateInput.current; if (input?.showPicker) input.showPicker(); else input?.click() }} title="Change reporting date" aria-label={`Change reporting date, currently ${dateLabel}`} className="inline-flex items-center gap-2 rounded-full border border-line/80 bg-panel/80 px-3 py-1.5 text-[9px] font-semibold text-muted shadow-sm transition hover:border-forest/30 hover:bg-subtle hover:text-main focus:outline-none focus:ring-2 focus:ring-forest/20"><CalendarDays size={12} className="text-forest dark:text-emerald-300" />{dateLabel}<span className="text-[8px] text-forest/60 dark:text-emerald-300/70">Change</span></button>
+      <input ref={dateInput} type="date" value={reportDate} onChange={(event) => event.target.value && onReportDateChange(event.target.value)} aria-label="Dashboard reporting date" tabIndex={-1} className="pointer-events-none absolute h-px w-px opacity-0" />
+    </span>
+    {reportDate !== localDateISO(now) && <button type="button" onClick={() => onReportDateChange(localDateISO())} className="rounded-full px-2 py-1 text-[9px] font-semibold text-forest transition hover:bg-forest/5 dark:text-emerald-300">Today</button>}
+    <time dateTime={now.toISOString()} title={`Local time · ${timezone}`} className="inline-flex items-center gap-2 rounded-full border border-emerald-600/10 bg-emerald-500/[.06] px-3 py-1.5 text-[9px] font-semibold text-emerald-800 dark:text-emerald-300"><span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-50" /><span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" /></span><Clock3 size={12} />{time} local time</time>
+  </div>
+}
+
+function InventoryDashboard({ user, onLogout }) {
+  const [dashboard, setDashboard] = useState(EMPTY_DASHBOARD)
+  const [reportDate, setReportDate] = useState(() => localDateISO())
+  const [dataSource, setDataSource] = useState('checking')
+  const [hasLiveData, setHasLiveData] = useState(false)
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState('All categories')
+  const [statusFilter, setStatusFilter] = useState('ALL')
+  const [expiryFilter, setExpiryFilter] = useState('ALL')
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [selectedId, setSelectedId] = useState(undefined)
+  const [dark, setDark] = useState(() => typeof window !== 'undefined' && window.localStorage.getItem('freshstock-theme') === 'dark')
+  const [toast, setToast] = useState('')
+  const [addStockOpen, setAddStockOpen] = useState(false)
+  const [csvImportOpen, setCsvImportOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [currentPage, setCurrentPage] = useState(window.location.hash === '#history' ? 'history' : 'overview')
+  const [recordSaleOpen, setRecordSaleOpen] = useState(false)
+  const [alertCenterOpen, setAlertCenterOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [temperatureZone, setTemperatureZone] = useState('ALL')
+  const [tempOffset, setTempOffset] = useState(0)
+  const [simulatorStatus, setSimulatorStatus] = useState('baseline')
+  const [simulatorError, setSimulatorError] = useState('')
+  const debounceTimer = useRef(null)
+  const simulationRevision = useRef(0)
+  const simulationQueue = useRef(Promise.resolve())
+
+  const acceptDashboard = (data) => {
+    setDashboard({ ...EMPTY_DASHBOARD, ...data, batches: data.batches || [], products: data.products || [] })
+    setHasLiveData(true)
+    setDataSource('live')
+    setSelectedId((current) => data.batches.some((batch) => batch.id === current) ? current : data.batches.find((batch) => statusOf(batch) !== 'HEALTHY')?.id ?? data.batches[0]?.id)
+    if (data.temperature_simulation) {
+      setTemperatureZone(data.temperature_simulation.zone || 'ALL')
+      setTempOffset(Number(data.temperature_simulation.temp_offset) || 0)
+      setSimulatorStatus(data.temperature_simulation.active ? 'active' : 'baseline')
+    }
+  }
+
+  const refreshDashboard = async () => {
+    setDataSource('syncing')
+    try {
+      const response = await fetch('/api/dashboard', { cache: 'no-store', credentials: 'include' })
+      if (response.status === 401) {
+        onLogout()
+        throw new Error('Your session expired. Please sign in again.')
+      }
+      if (!response.ok) throw new Error('Inventory API is unavailable')
+      const data = await response.json()
+      if (!Array.isArray(data?.batches)) throw new Error('Inventory API returned an invalid dashboard')
+      acceptDashboard(data)
+      return data
+    } catch (error) {
+      setDataSource('offline')
+      throw error
+    }
+  }
+
+  const queueTemperatureSimulation = (zone, offset) => {
+    const revision = ++simulationRevision.current
+    if (debounceTimer.current) window.clearTimeout(debounceTimer.current)
+    setTemperatureZone(zone)
+    setTempOffset(offset)
+    setSimulatorError('')
+    setSimulatorStatus('queued')
+    debounceTimer.current = window.setTimeout(() => {
+      simulationQueue.current = simulationQueue.current.catch(() => {}).then(async () => {
+        if (revision !== simulationRevision.current) return
+        setSimulatorStatus('updating')
+        try {
+          const response = await fetch('/api/simulate-temp', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ zone, temp_offset: offset }),
+          })
+          const data = await response.json()
+          if (!response.ok) throw new Error(data.detail || 'Temperature simulation failed.')
+          if (revision !== simulationRevision.current) return
+          acceptDashboard(data)
+          setSimulatorStatus('active')
+        } catch (error) {
+          if (revision === simulationRevision.current) {
+            setSimulatorStatus('error')
+            setSimulatorError(error.message || 'Could not update simulated temperatures.')
+          }
+        }
+      })
+    }, 300)
+  }
+
+  const resetTemperatureSimulation = () => {
+    const revision = ++simulationRevision.current
+    if (debounceTimer.current) window.clearTimeout(debounceTimer.current)
+    setSimulatorStatus('updating')
+    setSimulatorError('')
+    simulationQueue.current = simulationQueue.current.catch(() => {}).then(async () => {
+      if (revision !== simulationRevision.current) return
+      try {
+        const response = await fetch('/api/reset-simulation', { method: 'POST', credentials: 'include' })
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.detail || 'Could not reset simulated temperatures.')
+        if (revision !== simulationRevision.current) return
+        acceptDashboard(data)
+        setTemperatureZone('ALL')
+        setTempOffset(0)
+        setSimulatorStatus('baseline')
+      } catch (error) {
+        if (revision === simulationRevision.current) {
+          setSimulatorStatus('error')
+          setSimulatorError(error.message || 'Could not restore baseline temperatures.')
+        }
+      }
+    })
+  }
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark)
+    window.localStorage.setItem('freshstock-theme', dark ? 'dark' : 'light')
+  }, [dark])
+
+  useEffect(() => {
+    refreshDashboard().catch(() => {})
+    const liveSync = window.setInterval(() => refreshDashboard().catch(() => {}), 30_000)
+    return () => window.clearInterval(liveSync)
+  }, [])
+
+  useEffect(() => {
+    const syncPage = () => setCurrentPage(window.location.hash === '#history' ? 'history' : 'overview')
+    window.addEventListener('hashchange', syncPage)
+    return () => window.removeEventListener('hashchange', syncPage)
+  }, [])
+
+  const batches = dashboard.batches || []
+  const selected = batches.find((batch) => batch.id === Number(selectedId)) || batches[0]
+  const chartData = useMemo(() => makeChartData(selected), [selected])
+  const categories = useMemo(() => ['All categories', ...new Set(batches.map((batch) => batch.category).filter(Boolean))], [batches])
+  const productsForModal = dashboard.products || []
+  const shown = useMemo(() => batches.filter((batch) => {
+    const matchesSearch = `${batch.product_name} ${batch.sku} ${batch.category}`.toLowerCase().includes(query.toLowerCase())
+    const matchesCategory = category === 'All categories' || batch.category === category
+    const matchesStatus = statusFilter === 'ALL' || statusOf(batch) === statusFilter
+    const daysRemaining = Number(batch.waste_risk?.days_remaining)
+    const matchesExpiry = expiryFilter === 'ALL' || (Number.isFinite(daysRemaining) && daysRemaining <= Number(expiryFilter))
+    return matchesSearch && matchesCategory && matchesStatus && matchesExpiry
+  }), [batches, category, expiryFilter, query, statusFilter])
+  const activeFilterCount = Number(category !== 'All categories') + Number(statusFilter !== 'ALL') + Number(expiryFilter !== 'ALL')
+  const riskCount = batches.filter((batch) => statusOf(batch) !== 'HEALTHY').length
+  const atRiskBatches = batches.filter((batch) => statusOf(batch) !== 'HEALTHY')
+  const kpis = dashboard.kpis || {}
+  const discountedCount = atRiskBatches.filter((batch) => Boolean(batch.markdown_percent)).length
+  const potentialWasteSaved = atRiskBatches.filter((batch) => batch.markdown_percent).reduce((sum, batch) => {
+    const wasteUnits = Number(batch.waste_risk?.estimated_waste_units) || 0
+    return sum + wasteUnits * (Number(batch.base_price) || 0) * (1 - Number(batch.markdown_percent) / 100)
+  }, 0)
+  const coldBatches = batches.filter((batch) => Number(batch.optimal_temp) <= 8)
+  const coldHealth = coldBatches.length ? Math.round(coldBatches.filter((batch) => Number(batch.current_temp) <= Number(batch.optimal_temp) + 1).length / coldBatches.length * 100) : 100
+
+  const applyDiscount = async (batch) => {
+    try {
+      const response = await fetch(`/api/batches/${batch.id}/markdown`, { method: 'POST', credentials: 'include' })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.detail || 'Could not apply this markdown.')
+      acceptDashboard(result.dashboard)
+      setToast(`${result.discount_percent}% markdown recorded for batch #${batch.id}`)
+      window.setTimeout(() => setToast(''), 5000)
+    } catch (error) { setToast(error.message || 'Markdown could not be saved') }
+  }
+
+  const applyAllMarkdowns = () => {
+    const eligible = atRiskBatches.filter((batch) => !batch.markdown_percent)
+    if (!eligible.length) return
+    Promise.all(eligible.map((batch) => fetch(`/api/batches/${batch.id}/markdown`, { method: 'POST', credentials: 'include' })))
+      .then(async (responses) => {
+        const failed = responses.find((response) => !response.ok)
+        await refreshDashboard()
+        if (failed) throw new Error('Some markdowns could not be saved. Refresh and try again.')
+        setToast(`AI markdowns recorded for ${eligible.length} batches`)
+        window.setTimeout(() => setToast(''), 5000)
+      }).catch((error) => setToast(error.message || 'Markdowns could not be saved'))
+  }
+
+  const syncLabel = dataSource === 'live' ? 'LIVE INVENTORY' : dataSource === 'syncing' || dataSource === 'checking' ? 'SYNCING' : 'API OFFLINE'
+  const syncColor = dataSource === 'live' ? 'bg-emerald-500' : dataSource === 'syncing' || dataSource === 'checking' ? 'bg-amber-500' : 'bg-red-500'
+  const syncInventory = () => refreshDashboard()
+    .then(() => { setToast('Inventory synced from the API'); window.setTimeout(() => setToast(''), 2600) })
+    .catch(() => { setToast(hasLiveData ? 'API offline · showing the last synced inventory' : 'Inventory API offline'); window.setTimeout(() => setToast(''), 3200) })
+
+  const exportInventory = () => {
+    const columns = [
+      ['Product', (batch) => batch.product_name], ['SKU', (batch) => batch.sku], ['Category', (batch) => batch.category],
+      ['Batch ID', (batch) => batch.id], ['Quantity', (batch) => batch.quantity], ['Printed expiry', (batch) => batch.printed_expiry],
+      ['Predicted expiry', (batch) => batch.predicted_expiry], ['Current temperature °C', (batch) => batch.current_temp],
+      ['Target temperature °C', (batch) => batch.optimal_temp], ['Sell-through %', (batch) => Math.round(sellThrough(batch))],
+      ['Status', (batch) => statusOf(batch)], ['Recommended discount %', (batch) => batch.waste_risk?.recommended_discount_percent ?? 0],
+      ['Markdown applied', (batch) => batch.markdown_percent ? 'Yes' : 'No'],
+    ]
+    const quote = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`
+    const csv = [columns.map(([heading]) => quote(heading)), ...shown.map((batch) => columns.map(([, value]) => quote(value(batch))))]
+      .map((row) => row.join(',')).join('\r\n')
+    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    const localDate = new Date()
+    const dateStamp = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`
+    link.download = `freshstock-inventory-${dateStamp}.csv`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setToast(`Exported ${shown.length} inventory ${shown.length === 1 ? 'row' : 'rows'}`)
+    window.setTimeout(() => setToast(''), 2600)
+  }
+
+  const loadDemoData = async () => {
+    try {
+      const response = await fetch('/api/store/demo', { method: 'POST', credentials: 'include' })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'Could not load sample data.')
+      acceptDashboard(data)
+      setToast('Sample data loaded. Clear it before receiving real stock.')
+      window.setTimeout(() => setToast(''), 5000)
+    } catch (error) { setToast(error.message || 'Could not load sample data') }
+  }
+
+  const clearStoreData = async () => {
+    if (window.prompt('This permanently removes all products, batches, sales, and history. Type CLEAR ALL DATA to continue.') !== 'CLEAR ALL DATA') return
+    try {
+      const response = await fetch('/api/store/clear', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: 'CLEAR ALL DATA' }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'Could not clear store data.')
+      acceptDashboard(data)
+      setToast('Store data cleared · ready for real inventory')
+      window.setTimeout(() => setToast(''), 5000)
+    } catch (error) { setToast(error.message || 'Could not clear store data') }
+  }
+
+  const disposeBatch = async (batch) => {
+    if (!window.confirm(`Dispose all ${batch.quantity} units of ${batch.product_name}, batch #${batch.id}?`)) return
+    try {
+      const response = await fetch(`/api/batches/${batch.id}/dispose`, { method: 'POST', credentials: 'include' })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'Could not record disposal.')
+      acceptDashboard(data.dashboard)
+      setToast(`Disposed ${data.disposed_units} expired units · audit history updated`)
+      window.setTimeout(() => setToast(''), 5000)
+    } catch (error) { setToast(error.message || 'Could not record disposal') }
+  }
+
+  const resetFilters = () => {
+    setQuery('')
+    setCategory('All categories')
+    setStatusFilter('ALL')
+    setExpiryFilter('ALL')
+  }
+
+  return <div className="min-h-screen bg-canvas text-main transition-colors duration-200">
+    <aside className="fixed inset-y-0 left-0 z-30 hidden w-[240px] flex-col border-r border-line bg-panel px-4 py-5 lg:flex">
+      <a href="#overview" className="mb-6 flex items-center gap-3 px-1"><span className="grid h-10 w-10 place-items-center rounded-[14px] bg-gradient-to-br from-emerald-500 to-forest text-white shadow-lg shadow-forest/20"><Leaf size={20} /></span><span><strong className="block text-[16px] font-semibold tracking-[-.045em] text-main">Freshstock <span className="text-forest dark:text-emerald-300">AI</span></strong><small className="text-[9px] font-semibold uppercase tracking-[.17em] text-muted">inventory intelligence</small></span></a>
+      <button type="button" className="mb-7 flex items-center gap-2.5 rounded-xl border border-line bg-subtle/70 px-3 py-2.5 text-left transition hover:border-forest/20 hover:bg-subtle"><span className="grid h-8 w-8 place-items-center rounded-lg bg-panel text-forest shadow-sm dark:text-emerald-300"><Boxes size={15} /></span><span className="min-w-0 flex-1"><span className="block text-[10px] font-semibold text-main">Store #04 — Main Hub</span><span className="mt-0.5 block text-[8px] text-muted">Active location</span></span><ChevronDown size={14} className="text-muted" /></button>
+      <p className="section-label">workspace</p>
+      <nav className="space-y-1"><a className="nav-item active" href="#overview"><LayoutDashboard size={17} />Overview</a><a className="nav-item" href="#inventory"><Boxes size={17} />FEFO Inventory<span className="nav-count">{batches.length}</span></a><a className="nav-item" href="#simulator"><Thermometer size={17} />Cold-Storage IoT</a><a className="nav-item" href="#forecast"><TrendingUp size={17} />Predictive Analytics</a><button type="button" className="nav-item w-full" onClick={() => setAlertCenterOpen(true)}><Bell size={17} />Action Alerts<span className="ml-auto rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">{riskCount}</span></button><a className="nav-item" href="#history"><FileClock size={17} />History</a></nav>
+      <div className="mt-auto rounded-2xl border border-line bg-subtle p-4"><span className="mb-3 grid h-8 w-8 place-items-center rounded-xl bg-panel text-forest shadow-sm"><Sparkles size={15} /></span><p className="text-xs font-semibold text-main">Less waste, more fresh.</p><p className="mt-1 text-[10px] leading-relaxed text-muted">Smart sell-through forecasts keep stock moving.</p></div>
+      <div className="mt-5 flex items-center gap-2.5 border-t border-line pt-5"><div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-mint text-xs font-bold uppercase text-forest">{user.full_name.split(/\s+/).slice(0, 2).map((part) => part[0]).join('')}</div><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold text-main">{user.full_name}</p><p className="truncate text-[9px] text-muted">{user.email}</p></div><button type="button" onClick={onLogout} className="icon-button h-8 w-8 shrink-0" aria-label="Sign out" title="Sign out"><LogOut size={14} /></button></div>
+    </aside>
+
+    <nav aria-label="Mobile navigation" className="fixed inset-x-3 bottom-3 z-30 grid grid-cols-6 rounded-2xl border border-line bg-panel/95 p-1.5 shadow-2xl backdrop-blur-xl lg:hidden">
+      <a href="#overview" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-forest dark:text-emerald-300"><LayoutDashboard size={16} /><span className="text-[8px] font-semibold">Home</span></a>
+      <a href="#inventory" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><Boxes size={16} /><span className="text-[8px] font-semibold">FEFO</span></a>
+      <a href="#simulator" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><Thermometer size={16} /><span className="text-[8px] font-semibold">Storage</span></a>
+      <a href="#forecast" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><TrendingUp size={16} /><span className="text-[8px] font-semibold">Forecast</span></a>
+      <button type="button" onClick={() => setAlertCenterOpen(true)} className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><Bell size={16} /><span className="text-[8px] font-semibold">Alerts</span></button>
+      <a href="#history" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><FileClock size={16} /><span className="text-[8px] font-semibold">History</span></a>
+    </nav>
+
+    <main id="top" className="lg:pl-[240px]">
+      <header id="overview" className="sticky top-0 z-20 flex min-h-[76px] flex-wrap items-center justify-between gap-4 border-b border-line bg-panel/90 px-5 py-3 backdrop-blur-xl md:px-8"><div className="min-w-[220px]"><h1 className="text-[17px] font-semibold tracking-[-.04em] text-main sm:text-[19px]">Inventory &amp; Expiry Intelligence</h1><div className="mt-1 flex flex-wrap items-center gap-2"><span className="inline-flex items-center gap-1.5 text-[9px] font-medium text-muted"><span className={`h-1.5 w-1.5 rounded-full ${syncColor} ${dataSource === 'syncing' || dataSource === 'checking' ? 'animate-pulse' : ''}`} />Inventory API {syncLabel.toLowerCase()}</span><span className="text-line">·</span><LiveDateTime reportDate={reportDate} onReportDateChange={setReportDate} /></div></div><div className="ml-auto flex items-center gap-2"><button onClick={() => setAddStockOpen(true)} className="inline-flex h-9 items-center gap-2 rounded-xl bg-forest px-3.5 text-[10px] font-semibold text-white shadow-md shadow-forest/15 transition hover:-translate-y-0.5 hover:bg-forest-dark sm:px-4 sm:text-xs"><Package size={14} /><span>Add stock</span><span className="hidden sm:inline">/ scan label</span></button><button type="button" onClick={() => setSettingsOpen(true)} aria-label="Store settings" title="Store settings" className="icon-button"><Settings2 size={15} /></button><button type="button" onClick={() => setRecordSaleOpen(true)} aria-label="Record a sale" title="Record a sale" className="icon-button"><ShoppingCart size={15} /></button><button type="button" onClick={syncInventory} disabled={dataSource === 'syncing' || dataSource === 'checking'} title="Refresh inventory from the API" aria-label="Refresh live inventory" className="icon-button hidden sm:grid"><RefreshCw size={15} className={dataSource === 'syncing' || dataSource === 'checking' ? 'animate-spin' : ''} /></button><button onClick={() => setDark((value) => !value)} className="icon-button" aria-label={`Switch to ${dark ? 'light' : 'dark'} mode`}>{dark ? <Sun size={16} /> : <Moon size={16} />}</button><button onClick={() => setAlertCenterOpen(true)} className="icon-button relative" aria-label="Open Alert Center"><Bell size={16} /><span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-amber-500 ring-2 ring-panel" /></button><button onClick={() => setHelpOpen(true)} className="icon-button hidden sm:grid" aria-label="Help" title="Help"><CircleHelp size={16} /></button><button onClick={onLogout} className="icon-button" aria-label="Sign out" title="Sign out"><LogOut size={15} /></button></div></header>
+
+      <div className="mx-auto max-w-[1500px] px-4 py-5 pb-24 sm:px-6 sm:py-7 md:px-8 md:py-8 md:pb-24 lg:pb-8">
+        <section className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+          <Metric label="Total active batches" value={number(kpis.batch_count ?? batches.length)} detail={`${number(kpis.product_count ?? 0)} products tracked`} icon={Boxes} color="bg-emerald-500" />
+          <Metric label="High-risk expiring value" value={money(kpis.at_risk_stock_value)} detail={`${riskCount} batches need attention`} icon={AlertTriangle} color="bg-amber-500" warning />
+          <Metric label="Potential waste saved" value={money(potentialWasteSaved)} detail={discountedCount ? `Markdown applied to ${discountedCount} of ${riskCount} at-risk batches` : 'Estimated markdown recovery'} icon={Leaf} color="bg-teal-500" />
+          <Metric label="Cold-storage health" value={`${coldHealth}%`} detail={coldHealth >= 90 ? 'Temperature range is stable' : 'Review temperature variance'} icon={Thermometer} color={coldHealth >= 90 ? 'bg-sky-500' : 'bg-red-500'} warning={coldHealth < 90} />
+        </section>
+
+        <section id="simulator" aria-labelledby="temperature-simulator-title" className="panel mt-4 overflow-hidden border-sky-500/10 p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-500/10 text-sky-700 dark:text-sky-300"><Thermometer size={19} /></span><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 id="temperature-simulator-title" className="text-[13px] font-semibold tracking-[-.02em] text-main">Cold-Storage IoT Simulator</h2><span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[8px] font-bold uppercase tracking-wide ${simulatorStatus === 'error' ? 'bg-red-500/10 text-red-700 dark:text-red-300' : simulatorStatus === 'updating' || simulatorStatus === 'queued' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : simulatorStatus === 'active' ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}><span className={`h-1.5 w-1.5 rounded-full ${simulatorStatus === 'error' ? 'bg-red-500' : simulatorStatus === 'updating' || simulatorStatus === 'queued' ? 'bg-amber-500' : simulatorStatus === 'active' ? 'bg-sky-500' : 'bg-emerald-500'}`} />{simulatorStatus === 'queued' ? 'CHANGE QUEUED' : simulatorStatus === 'updating' ? 'RECALCULATING' : simulatorStatus === 'error' ? 'UPDATE FAILED' : simulatorStatus === 'active' ? (tempOffset === 0 ? 'AT TARGET' : `SIMULATING ${tempOffset > 0 ? '+' : ''}${tempOffset.toFixed(1)}°C`) : 'BASELINE TEMPERATURES'}</span></div><p className="mt-1 text-[10px] leading-relaxed text-muted">Change a storage zone to recalculate AI expiry, waste risk, sell-through, and dashboard KPIs in real time.</p></div></div>
+            <button type="button" onClick={resetTemperatureSimulation} disabled={dataSource !== 'live' || simulatorStatus === 'updating' || simulatorStatus === 'baseline'} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-[10px] font-semibold text-muted transition hover:border-forest/20 hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50"><RotateCcw size={12} />Reset</button>
+          </div>
+
+          <div className="mt-4 grid gap-4 border-t border-line pt-4 lg:grid-cols-[minmax(190px,0.8fr)_minmax(280px,1.2fr)] lg:items-center">
+            <label className="space-y-1.5"><span className="block text-[9px] font-semibold uppercase tracking-[.1em] text-muted">Storage zone</span><select aria-label="Simulator storage zone" value={temperatureZone} onChange={(event) => queueTemperatureSimulation(event.target.value, tempOffset)} disabled={dataSource !== 'live' || simulatorStatus === 'updating'} className="control h-10 w-full px-3 text-[10px] disabled:opacity-60"><option value="ALL">All cold storage</option><option value="DAIRY_PRODUCE">Dairy &amp; Produce · target 3–4°C</option><option value="MEAT">Meat &amp; seafood · target 2°C</option><option value="PHARMA">Ambient pharma · target 20°C</option></select></label>
+
+            <div className="min-w-0"><div className="mb-1.5 flex items-center justify-between gap-3"><label htmlFor="temperature-offset" className="text-[9px] font-semibold uppercase tracking-[.1em] text-muted">Temperature offset</label><output htmlFor="temperature-offset" className={`rounded-md px-2 py-1 text-[10px] font-bold tabular-nums ${tempOffset > 3.5 ? 'bg-red-500/10 text-red-700 dark:text-red-300' : tempOffset > 0 ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}>{tempOffset > 0 ? '+' : ''}{tempOffset.toFixed(1)}°C</output></div><input id="temperature-offset" aria-label="Temperature offset in degrees Celsius" type="range" min="-2" max="10" step="0.5" value={tempOffset} onChange={(event) => queueTemperatureSimulation(temperatureZone, Number(event.target.value))} disabled={dataSource !== 'live' || simulatorStatus === 'updating'} className="h-2 w-full cursor-pointer accent-emerald-600 disabled:cursor-not-allowed disabled:opacity-50" /><div className="mt-1 flex justify-between text-[8px] tabular-nums text-muted"><span>−2.0°C · cooler</span><span>+10.0°C · warmer</span></div></div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><div className="flex flex-wrap gap-1.5"><span className="mr-1 self-center text-[8px] font-semibold uppercase tracking-[.1em] text-muted">Quick presets</span>{[{ label: 'Optimal · 0°C', value: 0 }, { label: 'Door left open · +3.5°C', value: 3.5 }, { label: 'Compressor failure · +7°C', value: 7 }].map((preset) => <button key={preset.value} type="button" onClick={() => queueTemperatureSimulation(temperatureZone, preset.value)} disabled={dataSource !== 'live' || simulatorStatus === 'updating'} className={`rounded-lg border px-2.5 py-1.5 text-[9px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${tempOffset === preset.value ? 'border-forest/20 bg-forest/10 text-forest dark:text-emerald-300' : 'border-line bg-panel text-muted hover:border-forest/20 hover:bg-subtle'}`}>{preset.label}</button>)}</div><p className="text-[8px] text-muted">Offsets are measured from each product’s target temperature.</p></div>
+          {simulatorError && <p role="alert" className="mt-3 rounded-lg border border-red-500/15 bg-red-500/5 px-3 py-2 text-[9px] text-red-700 dark:text-red-300">{simulatorError}</p>}
+        </section>
+
+        {batches.length === 0 ? <section className="mt-5 panel overflow-hidden p-6 sm:p-9"><div className="mx-auto max-w-2xl text-center"><span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-forest/10 text-forest dark:text-emerald-300"><Boxes size={24} /></span><p className="mt-5 text-[9px] font-bold uppercase tracking-[.18em] text-forest dark:text-emerald-300">Store onboarding</p><h2 className="mt-2 text-xl font-semibold tracking-tight text-main sm:text-2xl">Your inventory starts here</h2><p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-muted">This workspace is ready for your real products. Add a first shipment or import your inventory; Freshstock will calculate expiry and FEFO priority as batches arrive.</p><div className="mt-6 grid gap-3 sm:grid-cols-2"><button onClick={() => setAddStockOpen(true)} className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl bg-forest px-5 py-4 text-xs font-semibold text-white transition hover:bg-forest-dark"><Package size={19} />Scan / Add First Batch</button><button onClick={() => setCsvImportOpen(true)} className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border border-line bg-subtle/60 px-5 py-4 text-xs font-semibold text-main transition hover:border-forest/30 hover:bg-subtle"><FileClock size={19} />Import Inventory CSV</button></div><details className="mt-6 rounded-xl border border-line bg-subtle/40 p-4 text-left"><summary className="cursor-pointer text-[10px] font-semibold text-muted">Store settings · sample data and cleanup</summary><div className="mt-3 flex flex-wrap items-center justify-between gap-3"><div><p className="text-[10px] font-semibold text-main">Sample data is optional</p><p className="mt-1 text-[9px] text-muted">Only use it for a practice walkthrough. It will not load automatically.</p></div><button onClick={loadDemoData} disabled={dashboard.products.length > 0} className="control h-9 px-3 text-[10px] font-semibold disabled:opacity-50">Load Sample Demo Data</button></div><div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3"><p className="text-[9px] text-muted">Clear removes products, stock, sales, and audit history. Staff accounts remain.</p><button onClick={clearStoreData} className="rounded-lg border border-red-500/20 px-3 py-2 text-[9px] font-semibold text-red-700 hover:bg-red-500/5 dark:text-red-300">Clear All Store Data</button></div></details></div></section> : <section className="mt-5 grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+          <div id="inventory" className="panel min-w-0 p-4 sm:p-5 xl:col-span-8">
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2"><h2 className="text-[15px] font-semibold tracking-[-.025em] text-main">FEFO smart inventory</h2><span className="rounded-md bg-forest/10 px-2 py-1 text-[8px] font-bold tracking-[.1em] text-forest dark:text-emerald-300">AI MONITORED</span></div><p className="mt-1 text-[11px] text-muted">First-expired, first-out · sorted by predicted expiry</p></div><button type="button" onClick={exportInventory} disabled={!shown.length} className="inline-flex items-center rounded-lg border border-line px-3 py-2 text-[10px] font-semibold text-muted transition hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50" title={`Download ${shown.length} visible inventory rows as CSV`}>Export inventory <ArrowUpRight size={12} className="ml-1 inline" /></button></div>
+            <div className="mb-4 space-y-3"><div className="flex flex-wrap gap-2"><label className="relative min-w-[190px] flex-1"><Search size={14} className="absolute left-3 top-2.5 text-muted" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search product or SKU" className="control h-9 w-full pl-9 pr-3 text-[11px]" /></label><select aria-label="Filter by category" value={category} onChange={(event) => setCategory(event.target.value)} className="control h-9 min-w-[140px] px-3 text-[11px]">{categories.map((item) => <option key={item}>{item}</option>)}</select><button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)} className={`control inline-flex h-9 items-center gap-2 px-3 text-[11px] transition ${activeFilterCount ? 'border-forest/30 bg-forest/5 text-forest dark:text-emerald-300' : 'text-muted'}`}><Settings2 size={13} />Filters{activeFilterCount > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-forest px-1 text-[9px] font-bold text-white">{activeFilterCount}</span>}</button></div>
+              {filtersOpen && <div className="grid gap-3 rounded-xl border border-line bg-subtle/60 p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"><label className="space-y-1.5"><span className="block text-[9px] font-semibold uppercase tracking-wide text-muted">Batch status</span><select aria-label="Filter by batch status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="control h-9 w-full px-2.5 text-[10px]"><option value="ALL">All statuses</option><option value="HEALTHY">Healthy</option><option value="AT_RISK">At risk</option><option value="CRITICAL">Critical</option></select></label><label className="space-y-1.5"><span className="block text-[9px] font-semibold uppercase tracking-wide text-muted">Predicted expiry</span><select aria-label="Filter by expiry window" value={expiryFilter} onChange={(event) => setExpiryFilter(event.target.value)} className="control h-9 w-full px-2.5 text-[10px]"><option value="ALL">Any date</option><option value="3">Within 3 days</option><option value="7">Within 7 days</option><option value="14">Within 14 days</option></select></label><div className="flex items-center justify-between gap-3 sm:justify-end"><span className="text-[9px] text-muted">{shown.length} matching</span><button type="button" onClick={resetFilters} disabled={!activeFilterCount && !query} className="h-9 rounded-lg px-2 text-[10px] font-semibold text-forest hover:bg-forest/5 disabled:cursor-not-allowed disabled:text-muted">Reset filters</button></div></div>}
+            </div>
+            <div className="max-h-[64vh] w-full min-w-0 overflow-auto"><table className="w-full min-w-[620px] table-fixed text-left xl:min-w-0"><colgroup><col className="w-[24%]" /><col className="w-[8%]" /><col className="w-[15%]" /><col className="w-[12%]" /><col className="w-[10%]" /><col className="w-[13%]" /><col className="w-[18%]" /></colgroup><thead className="sticky top-0 z-10 bg-panel"><tr className="border-y border-line text-[7px] font-bold uppercase tracking-[.08em] text-muted sm:text-[8px]"><th className="px-1 py-3 font-semibold">Product / batch</th><th className="px-1 py-3 font-semibold">Stock</th><th className="px-1 py-3 font-semibold">Printed / AI expiry</th><th className="px-1 py-3 font-semibold">Storage temp</th><th className="px-1 py-3 font-semibold">Sell-through</th><th className="px-1 py-3 font-semibold">Status</th><th className="px-1 py-3 text-center font-semibold">Action</th></tr></thead><tbody>
+              {shown.map((batch) => {
+                const status = statusOf(batch)
+                const rate = sellThrough(batch)
+                const discount = Number(batch.waste_risk?.recommended_discount_percent) || 0
+                const canDiscount = status !== 'HEALTHY' && discount > 0
+                const wasApplied = batch.markdown_percent
+                return <tr key={batch.id} className="border-b border-line/80 transition hover:bg-subtle/70 last:border-0"><td className="min-w-0 px-1 py-3"><div className="flex min-w-0 items-center gap-1.5"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-subtle text-muted"><Package size={14} /></span><div className="min-w-0"><p className="truncate text-[10px] font-semibold text-main">{batch.product_name}</p><p className="mt-0.5 truncate text-[8px] text-muted">{batch.sku}<span className="mx-1 opacity-50">·</span>#{batch.id}</p></div></div></td><td className="px-1 py-3 text-[10px] font-semibold text-main">{number(batch.quantity)}<span className="ml-0.5 text-[8px] font-normal text-muted">u</span></td><td className="px-1 py-3"><p className="text-[9px] text-muted">Print <span className="font-medium text-main">{formatDate(batch.printed_expiry)}</span></p><p className="mt-1 flex items-center gap-0.5 text-[9px] text-forest dark:text-emerald-300"><Sparkles size={9} />AI <span className="font-semibold">{formatDate(batch.predicted_expiry)}</span></p></td><td className="px-1 py-3"><span className="inline-flex items-center gap-0.5 text-[9px] font-medium text-main"><Thermometer size={11} className="shrink-0" />{Number(batch.current_temp).toFixed(1)}°</span><p className="mt-0.5 text-[8px] text-muted">Target {Number(batch.optimal_temp).toFixed(1)}°C</p></td><td className="px-1 py-3"><div className="flex items-center gap-1"><div className="h-1.5 w-7 shrink-0 overflow-hidden rounded-full bg-subtle"><div className={`h-full rounded-full ${rate < 35 ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${rate}%` }} /></div><span className="text-[9px] font-semibold text-main">{Math.round(rate)}%</span></div><p className="mt-1 text-[8px] text-muted">by expiry</p></td><td className="px-1 py-3"><Badge status={wasApplied ? 'MARKDOWN_ACTIVE' : status} /></td><td className="px-1 py-3 text-center">{(batch.predicted_expiry <= localDateISO() || batch.printed_expiry <= localDateISO()) && <button type="button" onClick={() => disposeBatch(batch)} className="mb-1 inline-flex w-full items-center justify-center rounded-lg border border-red-500/20 px-1.5 py-1.5 text-[8px] font-semibold text-red-700 hover:bg-red-500/5 dark:text-red-300">Mark as disposed</button>}<button aria-label={`${wasApplied ? 'Markdown applied' : canDiscount ? `Apply ${discount}% discount to ${batch.product_name}` : 'No markdown available'}`} disabled={!canDiscount || Boolean(wasApplied)} onClick={() => applyDiscount(batch)} className={`mx-auto inline-flex max-w-full items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[8px] font-semibold leading-tight transition ${wasApplied ? 'border border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : canDiscount ? 'bg-forest text-white hover:bg-forest-dark' : 'cursor-not-allowed bg-subtle text-muted opacity-70'}`}>{wasApplied ? <><Check size={11} className="shrink-0" />{wasApplied}% active</> : canDiscount ? <><Zap size={11} className="shrink-0" />Apply {discount}%</> : 'No markdown'}</button></td></tr>
+              })}
+            </tbody></table></div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[9px] text-muted"><span>Showing {shown.length} of {batches.length} batches</span><span className="inline-flex items-center gap-1"><Clock3 size={11} />Forecasts refresh with each dashboard sync</span></div>
+          </div>
+
+          <div className="min-w-0 space-y-6 xl:col-span-4">
+          <div id="storage" className="panel p-5"><div className="flex items-start justify-between"><div><h2 className="text-[15px] font-semibold tracking-[-.025em] text-main">Expiry watch</h2><p className="mt-1 text-[11px] text-muted">Prioritize stock that moves first</p></div><span className="grid h-8 w-8 place-items-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-300"><Clock3 size={15} /></span></div>
+            <div className="mt-4 space-y-2.5">{batches.filter((batch) => statusOf(batch) !== 'HEALTHY').slice(0, 4).map((batch) => { const status = statusOf(batch); const days = Number(batch.waste_risk?.days_remaining) || 0; return <button key={batch.id} onClick={() => setSelectedId(batch.id)} className="group flex w-full items-center gap-3 rounded-xl border border-line bg-subtle/60 p-3 text-left transition hover:border-forest/20 hover:bg-subtle"><span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${status === 'CRITICAL' ? 'bg-red-500/10 text-red-600 dark:text-red-400' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'}`}><AlertTriangle size={15} /></span><span className="min-w-0 flex-1"><span className="block truncate text-[10px] font-semibold text-main">{batch.product_name}</span><span className="mt-1 block text-[9px] text-muted">Batch #{batch.id} · {batch.quantity} units</span></span><span className="shrink-0 text-right"><span className={`block text-[10px] font-bold ${status === 'CRITICAL' ? 'text-red-600 dark:text-red-400' : 'text-amber-700 dark:text-amber-300'}`}>{days}d left</span><span className="mt-1 block text-[9px] text-muted">{formatDate(batch.predicted_expiry)}</span></span></button>})}{!riskCount && <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 text-xs text-emerald-700 dark:text-emerald-300">All monitored batches are on track.</div>}</div>
+            <button type="button" onClick={applyAllMarkdowns} disabled={!atRiskBatches.length || discountedCount === atRiskBatches.length} className="group mt-4 flex w-full items-center gap-2.5 rounded-xl border border-forest/10 bg-forest/[.045] p-3.5 text-left transition hover:border-forest/25 hover:bg-forest/[.08] focus:outline-none focus:ring-2 focus:ring-forest/20 disabled:cursor-default disabled:opacity-75"><span className="mt-0.5 text-forest dark:text-emerald-300"><Sparkles size={14} /></span><span className="min-w-0 flex-1"><span className="block text-[10px] font-semibold text-main">{discountedCount === atRiskBatches.length && atRiskBatches.length ? 'AI markdowns applied' : 'Smart action'}</span><span className="mt-1 block text-[9px] leading-relaxed text-muted">{discountedCount === atRiskBatches.length && atRiskBatches.length ? `Discounts active on all ${atRiskBatches.length} at-risk batches.` : 'Apply AI Markdowns · use recommended discounts on all at-risk batches.'}</span></span><span className="shrink-0 rounded-lg bg-forest px-2.5 py-2 text-[9px] font-semibold text-white transition group-hover:bg-forest-dark">{discountedCount === atRiskBatches.length && atRiskBatches.length ? 'Applied' : 'Apply AI Markdowns'}</span></button>
+          </div>
+          <section id="forecast" className="panel min-w-0 p-4 sm:p-5"><div className="mb-4 flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2"><h2 className="text-[15px] font-semibold tracking-[-.025em] text-main">Sales & spoilage</h2><span className="inline-flex items-center gap-1 rounded-md bg-forest/10 px-2 py-1 text-[8px] font-bold uppercase tracking-[.1em] text-forest dark:text-emerald-300"><Activity size={10} />Predictive view</span></div><p className="mt-1 text-[11px] text-muted">Expected unit demand and stock remaining until expiry</p></div><label className="flex items-center gap-2 text-[10px] text-muted"><span className="hidden sm:inline">Selected batch</span><select value={selected?.id ?? ''} onChange={(event) => setSelectedId(Number(event.target.value))} className="control h-9 max-w-[230px] px-3 text-[10px]">{batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.product_name} · #{batch.id}</option>)}</select><ChevronDown size={13} className="-ml-7 pointer-events-none" /></label></div>
+          {selected && <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-muted"><span className="font-semibold text-main">{selected.product_name}</span><span className="inline-flex items-center gap-1"><Package size={11} />{selected.quantity} units</span><span className="inline-flex items-center gap-1"><CalendarDays size={11} />AI expiry {formatDate(selected.predicted_expiry)}</span><span className="inline-flex items-center gap-1"><Truck size={11} />{selected.waste_risk?.days_remaining ?? 0} selling days</span></div>}
+          <div className="h-[250px] w-full sm:h-[285px]"><Suspense fallback={<div className="grid h-full place-items-center text-xs text-muted">Loading forecast chart…</div>}><ForecastChart data={chartData} /></Suspense></div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[9px] text-muted"><span className="inline-flex items-center gap-1.5"><ShieldCheck size={12} className="text-emerald-600 dark:text-emerald-400" />Forecast from historical sales velocity and calendar patterns</span><span className="inline-flex items-center gap-1"><Sparkles size={11} className="text-forest dark:text-emerald-300" />Sell-through estimate: {Math.round(sellThrough(selected))}%</span></div>
+          </section>
+          </div>
+        </section>}
+
+        <footer className="flex flex-wrap items-center justify-between gap-2 py-5 text-[9px] text-muted"><span>© 2026 Freshstock · Inventory intelligence</span><span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />All systems operational<span className="mx-1 opacity-50">·</span>{dataSource === 'live' ? 'Synced with inventory API' : 'Waiting for inventory API'}</span></footer>
+      </div>
+    </main>
+    {currentPage === 'history' && <HistoryPage onBack={() => { window.location.hash = 'overview' }} />}
+    {toast && <div role="status" className="fixed bottom-5 right-5 z-50 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/20 bg-panel px-4 py-3 text-xs font-medium text-main shadow-2xl"><span className="grid h-6 w-6 place-items-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"><Check size={13} /></span><span>{toast}</span><a href="#history" className="ml-1 font-semibold text-forest underline underline-offset-2 dark:text-emerald-300">View history</a></div>}
+    {alertCenterOpen && <AlertCenter onClose={() => setAlertCenterOpen(false)} />}
+    {helpOpen && <div className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/45 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setHelpOpen(false) }}><section role="dialog" aria-modal="true" aria-labelledby="help-title" className="w-full max-w-[440px] rounded-2xl border border-line bg-panel p-5 shadow-2xl sm:p-6"><div className="flex items-start justify-between gap-4"><div className="flex items-center gap-3"><span className="grid h-9 w-9 place-items-center rounded-xl bg-forest/10 text-forest dark:text-emerald-300"><CircleHelp size={17} /></span><div><h2 id="help-title" className="text-sm font-semibold text-main">Dashboard help</h2><p className="mt-0.5 text-[10px] text-muted">A quick guide to Freshstock</p></div></div><button onClick={() => setHelpOpen(false)} className="icon-button" aria-label="Close help"><X size={15} /></button></div><div className="mt-5 space-y-3 text-[11px] leading-relaxed text-muted"><p><strong className="text-main">Overview:</strong> review live inventory, current risk, and expiry forecasts.</p><p><strong className="text-main">Live inventory:</strong> select the sync icon to refresh current database values. If the API is offline, the page keeps its last snapshot; a new store stays empty until its first stock is added.</p><p><strong className="text-main">FEFO inventory:</strong> batches are ordered by predicted expiry. Discounts, sales, and expired-stock disposals are saved to the store audit log.</p><p><strong className="text-main">History:</strong> use the History tab to filter shift activity or export reconciliation CSV.</p><p><strong className="text-main">Alert Center:</strong> open the bell for printable discount tags and simulated WhatsApp/email alert previews.</p><p className="rounded-lg bg-subtle px-3 py-2 text-[10px]">Tip: local setup uses FastAPI port 8003; the container API uses port 8000.</p></div><div className="mt-5 flex justify-end"><button onClick={() => setHelpOpen(false)} className="rounded-lg bg-forest px-4 py-2 text-[10px] font-semibold text-white hover:bg-forest-dark">Got it</button></div></section></div>}
+    {addStockOpen && <AddStockModal products={productsForModal} onClose={() => setAddStockOpen(false)} onCreated={async () => { await refreshDashboard(); setAddStockOpen(false); setToast('Shipment received · stock added to history'); window.setTimeout(() => setToast(''), 5000) }} />}
+    {csvImportOpen && <InventoryCsvModal onClose={() => setCsvImportOpen(false)} onImported={async (result) => { acceptDashboard(result.dashboard); setCsvImportOpen(false); setToast(`${result.imported_batches} batches imported · audit history updated`); window.setTimeout(() => setToast(''), 5000) }} />}
+    {settingsOpen && <div className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/45 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setSettingsOpen(false) }}><section role="dialog" aria-modal="true" aria-labelledby="store-settings-title" className="w-full max-w-lg rounded-2xl border border-line bg-panel p-5 shadow-2xl"><div className="flex items-start justify-between"><div><h2 id="store-settings-title" className="text-sm font-semibold">Store settings</h2><p className="mt-1 text-[10px] text-muted">Manage sample data or prepare this store for a fresh inventory.</p></div><button onClick={() => setSettingsOpen(false)} className="icon-button" aria-label="Close settings"><X size={15} /></button></div><div className="mt-5 divide-y divide-line rounded-xl border border-line"><div className="flex flex-wrap items-center justify-between gap-3 p-4"><div><p className="text-[11px] font-semibold">Load Sample Demo Data</p><p className="mt-1 max-w-xs text-[9px] text-muted">Practice data can only be loaded when the store catalog is empty.</p></div><button onClick={() => { setSettingsOpen(false); loadDemoData() }} disabled={dashboard.products.length > 0} className="control h-9 px-3 text-[10px] font-semibold disabled:opacity-40">Load sample</button></div><div className="flex flex-wrap items-center justify-between gap-3 p-4"><div><p className="text-[11px] font-semibold text-red-700 dark:text-red-300">Clear All Store Data</p><p className="mt-1 max-w-xs text-[9px] text-muted">Removes products, batches, sales, and history. Staff accounts remain.</p></div><button onClick={() => { setSettingsOpen(false); clearStoreData() }} className="rounded-lg border border-red-500/20 px-3 py-2 text-[10px] font-semibold text-red-700 hover:bg-red-500/5 dark:text-red-300">Clear all data…</button></div></div></section></div>}
+    {recordSaleOpen && <RecordSaleModal products={productsForModal} onClose={() => setRecordSaleOpen(false)} onRecorded={async (result) => { acceptDashboard(result.dashboard); setRecordSaleOpen(false); setToast(`Recorded ${result.sale.units_sold} units sold · FEFO stock updated`); window.setTimeout(() => setToast(''), 3000) }} />}
+  </div>
+}
+
+export default function App() {
+  const [user, setUser] = useState(null)
+  const [checkingSession, setCheckingSession] = useState(true)
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', window.localStorage.getItem('freshstock-theme') === 'dark')
+    fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' })
+      .then(async (response) => response.ok ? (await response.json()).user : null)
+      .then((sessionUser) => { if (sessionUser) setUser(sessionUser) })
+      .catch(() => {})
+      .finally(() => setCheckingSession(false))
+  }, [])
+
+  const signOut = async () => {
+    try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }) } catch { /* Clear the local view even while offline. */ }
+    setUser(null)
+  }
+
+  if (checkingSession) return <main className="grid min-h-screen place-items-center bg-canvas text-main"><div className="flex items-center gap-2 text-xs text-muted"><span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />Checking secure session…</div></main>
+  if (!user) return <AuthScreen onAuthenticated={setUser} />
+  return <InventoryDashboard key={user.id} user={user} onLogout={signOut} />
+}

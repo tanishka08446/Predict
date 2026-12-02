@@ -1,0 +1,9 @@
+.git
+.env
+**/__pycache__
+**/*.py[cod]
+backend/.venv
+backend/*.db
+frontend/node_modules
+frontend/dist
+frontend/.vite

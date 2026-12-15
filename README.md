@@ -1,6 +1,6 @@
 # Freshstock AI
 
-Freshstock is a deployable, mobile-friendly inventory and expiry workspace. FastAPI serves the inventory and prediction APIs, SQLAlchemy stores data in SQLite, and the React/Vite frontend can be installed from a phone browser as a home-screen app.
+Freshstock is a deployable, mobile-friendly inventory and expiry workspace. Django REST Framework serves the inventory and prediction APIs, Django ORM stores data in SQLite (or PostgreSQL/MySQL), and the React/Vite frontend can be installed from a phone browser as a home-screen app.
 
 ## Live Demo
 
@@ -8,7 +8,7 @@ Freshstock is a deployable, mobile-friendly inventory and expiry workspace. Fast
 
 The live demo opens with a clean, empty store—no sample products or batches. Add your own product and stock, then try AI expiry and FEFO sorting, temperature simulation, dynamic markdowns, sales, and the history log. The GitHub Pages version runs entirely in your browser and stores demo changes in that browser's local storage; data is not shared with other visitors or devices and may be removed if browser storage is cleared. Label images can be uploaded, but the static browser demo asks you to enter any text it cannot read manually.
 
-GitHub Pages automatically rebuilds and publishes the frontend when changes are pushed to `main`. The FastAPI/SQLite backend instructions below are for running a private, shared store deployment.
+GitHub Pages automatically rebuilds and publishes the frontend when changes are pushed to `main`. The Django backend instructions below are for running a private, shared store deployment.
 
 ## Run locally
 
@@ -21,7 +21,8 @@ cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-uvicorn main:app --reload --port 8003
+python manage.py migrate --fake-initial
+python manage.py runserver 0.0.0.0:8003
 ```
 
 Frontend:
@@ -68,10 +69,19 @@ Open the HTTPS URL on a phone and use the browser’s **Add to Home Screen** opt
 - `POST /api/trigger-alerts` — generate local printable tags and simulated notifications
 - `POST /api/scan-label` — scan an uploaded product label
 
-All inventory and label endpoints require a signed-in session. `/api/health` remains public for deployment health checks. API documentation is available at `/docs` on the backend service.
+Inventory data is shared by signed-in store teammates; `/api/health` remains public for deployment health checks. Django Admin is available at `/admin/` after creating an administrator with `python manage.py createsuperuser`.
 
 ## Data and prediction
 
-`Product`, `Batch`, `SalesLog`, `TemperatureSimulation`, `User`, and `InventoryHistory` live in `backend/models.py`. The optional CLI sample loader is `cd backend && python seed.py --demo`; it replaces the inventory, so use it only in a disposable development database. The app itself never seeds on startup.
+`Product`, `Batch`, `SalesLog`, `ActivityLog`, `TemperatureSimulation`, and `StaffUser` live in `backend/inventory/models.py` and are available in Django Admin at `/admin/`. The optional sample loader is `cd backend && python manage.py seed_demo`; it only loads into an empty store unless `--force` is specified. Startup never seeds inventory. `DB_ENGINE` supports `sqlite`, `postgresql`, and `mysql`; configure `DB_*` values in `.env` for a server database.
 
 Expiry estimates use the temperature-adjusted shelf-life engine and daily sales history. Dashboard requests include current model forecasts; the browser polls the dashboard every 30 seconds and refreshes right after a sale or inventory change.
+
+## AI & Machine Learning architecture
+
+- **Django + DRF** provide the API and ORM; the built-in **Django Admin** at `/admin/` supports staff data inspection and administration. SQLite is the default, with PostgreSQL/MySQL options in `DB_ENGINE` and `DB_*`.
+- **Demand forecaster (`backend/inventory/ai_engine.py`)** fits a scikit-learn `GradientBoostingRegressor` on dated SalesLog observations with weekday, trend, and 7-day moving-average features. A transparent price-elasticity adjustment estimates markdown uplift; short histories fall back to observed velocity. Forecasts feed sell-through, waste units, risk status, and recommended discounts.
+- **Thermal spoilage model** uses an Arrhenius-inspired Q10 thermal-dose calculation (degradation doubles per 10°C above target) to infer AI effective expiry. Waste-risk output includes spoilage probability, confidence, and a per-batch explanation shown by hovering over a FEFO row.
+- **Vision label extractor** powers `POST /api/scan-label`. Set `AI_API_KEY` and `AI_PROVIDER=openai` or `gemini` for multimodal extraction; without a key, Tesseract OCR and a heuristic parser provide the fallback. The response includes product name, SKU, batch, quantity, printed expiry, and recommended storage temperature.
+
+The dashboard’s **AI Engine Status & Explainability** panel lists the model components. Keep provider credentials in the backend environment; never add them to frontend variables.

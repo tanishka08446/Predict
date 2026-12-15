@@ -1,0 +1,382 @@
+import csv, json, os, re, base64
+from datetime import date, datetime, timedelta
+from io import BytesIO, StringIO
+
+from django.db import transaction
+from django.db.models import Q
+from django.http import HttpResponse
+from django.utils import timezone
+from django.core.management import call_command
+from django.contrib.auth.hashers import make_password, check_password
+from rest_framework import status
+from rest_framework.decorators import api_view, parser_classes, permission_classes
+from rest_framework.permissions import AllowAny
+from rest_framework.parsers import FormParser, MultiPartParser, JSONParser
+from rest_framework.response import Response
+
+from .models import ActivityLog, Batch, Product, SalesLog, StaffUser, TemperatureSimulation
+from .serializers import BatchSerializer, ProductSerializer, SalesLogSerializer
+from .ai_engine import MODEL_NAMES, calculate_waste_risk, predict_effective_expiry
+
+def _sales(product_id):
+    return list(SalesLog.objects.filter(product_id=product_id).order_by("date"))
+
+def _risk(batch, history=None):
+    return calculate_waste_risk(batch.product_id, batch.quantity, batch.predicted_expiry,
+        history if history is not None else _sales(batch.product_id), optimal_temp=batch.product.optimal_temp,
+        current_temp=batch.current_temp, printed_expiry=batch.printed_expiry, markdown_percent=batch.markdown_percent or 0)
+
+def _recalc(batch, product, history=None):
+    batch.predicted_expiry = predict_effective_expiry(batch.printed_expiry, batch.received_date, product.optimal_temp, batch.current_temp)
+    risk = _risk(batch, history)
+    batch.status = risk["status"].lower()
+    return risk
+
+def _dashboard():
+    products = list(Product.objects.order_by("name"))
+    batches = list(Batch.objects.filter(disposed=False).select_related("product"))
+    sales = {p.id: _sales(p.id) for p in products}
+    rows, inventory_value, risk_value, savings, waste_units = [], 0, 0, 0, 0
+    for b in batches:
+        p = b.product
+        risk = _risk(b, sales[p.id]); value = b.quantity * p.base_price
+        inventory_value += value
+        at_risk = risk["status"] in ("AT_RISK", "CRITICAL")
+        units = int(risk["estimated_waste_units"]); discount = int(risk["recommended_discount_percent"])
+        waste_units += units
+        if at_risk:
+            risk_value += value
+            savings += units * p.base_price * (1 - discount / 100)
+        rows.append({"id": b.id, "product_id": p.id, "sku": p.sku, "product_name": p.name, "category": p.category,
+            "base_price": float(p.base_price), "optimal_temp": p.optimal_temp, "quantity": b.quantity,
+            "received_date": b.received_date.isoformat(), "printed_expiry": b.printed_expiry.isoformat(),
+            "predicted_expiry": b.predicted_expiry.isoformat(), "current_temp": b.current_temp,
+            "markdown_percent": b.markdown_percent, "disposed": b.disposed, "status": risk["status"],
+            "waste_risk": {"is_at_risk": at_risk, "predicted_sales": risk["predicted_sales"],
+                "estimated_waste_units": units, "recommended_discount_percent": discount,
+                "days_remaining": risk["days_remaining"], "daily_forecast": risk["daily_forecast"],
+                "spoilage_probability": risk["spoilage_probability"], "model_confidence": risk["model_confidence"],
+                "explanation": risk["explanation"]}})
+    rows.sort(key=lambda r: (r["predicted_expiry"], r["printed_expiry"], r["id"]))
+    state = TemperatureSimulation.objects.filter(pk=1).first()
+    sim = {"active": state.active, "zone": state.zone, "temp_offset": state.temp_offset,
+        "target_temp": state.target_temp, "updated_at": state.updated_at.isoformat() if state.updated_at else None} if state else {
+        "active": False, "zone": "ALL", "temp_offset": 0.0, "target_temp": None, "updated_at": None}
+    return {"kpis": {"total_inventory_value": round(inventory_value, 2), "at_risk_stock_value": round(risk_value, 2),
+        "predicted_waste_reduction_savings": round(savings, 2), "estimated_waste_units": waste_units,
+        "product_count": len(products), "batch_count": len(rows)}, "batches": rows,
+        "products": ProductSerializer(products, many=True).data, "temperature_simulation": sim,
+        "ai_telemetry": {"status":"online", "models":MODEL_NAMES, "forecast_model":"GradientBoostingRegressor",
+            "thermal_model":"Arrhenius-inspired Q10 degradation", "vision_model":"Gemini/OpenAI multimodal with OCR fallback"}}
+
+def _log(action, product, batch=None, delta=0, units=0, impact=0, details="", request=None):
+    user = StaffUser.objects.filter(pk=request.session.get("staff_id")).first() if request else None
+    ActivityLog.objects.create(user_id=user.id if user else None, staff_name=user.full_name if user else "Store staff", action_type=action, product_id=product.id,
+        product_name=product.name, sku=product.sku, batch_id=batch.id if batch else None,
+        quantity_delta=delta, units_affected=units, financial_impact=round(impact, 2), details=details)
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def health(request): return Response({"status": "ok"})
+
+def _public_user(user): return {"id": user.id, "email": user.email, "full_name": user.full_name}
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def auth_register(request):
+    name=str(request.data.get("full_name", "")).strip(); email=str(request.data.get("email", "")).strip().lower(); password=str(request.data.get("password", ""))
+    invite=os.getenv("AUTH_INVITE_CODE", "demo-access" if os.getenv("APP_ENV", "development") != "production" else "")
+    if not name or not email or len(password)<10: return Response({"detail":"Name, email, and a password of at least 10 characters are required."},status=422)
+    if invite and request.data.get("invite_code") != invite: return Response({"detail":"A valid store invite code is required."},status=403)
+    if StaffUser.objects.filter(email=email).exists(): return Response({"detail":"An account with this email already exists."},status=409)
+    user=StaffUser.objects.create(email=email,full_name=name,password_hash=make_password(password)); request.session["staff_id"]=user.id
+    return Response({"user":_public_user(user)},status=201)
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def auth_login(request):
+    user=StaffUser.objects.filter(email=str(request.data.get("email", "")).strip().lower(),is_active=True).first()
+    if not user or not check_password(str(request.data.get("password", "")),user.password_hash): return Response({"detail":"Email or password is incorrect."},status=401)
+    request.session["staff_id"]=user.id
+    return Response({"user":_public_user(user)})
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def auth_me(request):
+    user=StaffUser.objects.filter(pk=request.session.get("staff_id"),is_active=True).first()
+    if not user: return Response({"detail":"Sign in to access this workspace."},status=401)
+    return Response({"user":_public_user(user)})
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def auth_logout(request):
+    request.session.flush(); return Response({"ok":True})
+
+@api_view(["GET"])
+def dashboard(request): return Response(_dashboard())
+
+@api_view(["GET", "POST"])
+def products(request):
+    if request.method == "GET": return Response(ProductSerializer(Product.objects.order_by("name"), many=True).data)
+    serializer = ProductSerializer(data=request.data)
+    if serializer.is_valid():
+        serializer.save(sku=serializer.validated_data["sku"].strip().upper())
+        return Response(serializer.data, status=201)
+    return Response(serializer.errors, status=400)
+
+@api_view(["GET", "POST"])
+def batches(request):
+    if request.method == "GET":
+        qs = Batch.objects.filter(disposed=False).order_by("predicted_expiry")
+        if request.query_params.get("status"): qs = qs.filter(status=request.query_params["status"].lower())
+        return Response(BatchSerializer(qs, many=True).data)
+    data = request.data.copy()
+    try:
+        product = Product.objects.get(pk=data.get("product_id"))
+        received = date.fromisoformat(str(data.get("received_date") or date.today().isoformat()))
+        expiry = date.fromisoformat(str(data["printed_expiry"]))
+        qty = int(data["quantity"]); temp = float(data.get("current_temp", product.optimal_temp))
+        if qty <= 0 or received > date.today(): return Response({"detail": "Quantity must be positive and received_date cannot be in the future."}, status=422)
+        obj = Batch(product=product, quantity=qty, received_date=received, printed_expiry=expiry,
+            predicted_expiry=expiry, current_temp=temp, baseline_temp=temp, status="healthy")
+        risk = _recalc(obj, product); obj.save()
+        _log("STOCK_ADDED", product, obj, qty, qty, qty * product.base_price, "New shipment received", request)
+        return Response(BatchSerializer(obj).data, status=201)
+    except Product.DoesNotExist: return Response({"detail": "Product not found"}, status=404)
+    except (KeyError, ValueError, TypeError) as exc: return Response({"detail": str(exc)}, status=422)
+
+@api_view(["POST"])
+def simulate_temp(request):
+    zone = request.data.get("zone", "ALL"); offset = float(request.data.get("temp_offset", 0)); target = request.data.get("target_temp")
+    cats = {"DAIRY": ["dairy"], "PRODUCE": ["produce"], "DAIRY_PRODUCE": ["dairy", "produce"], "MEAT": ["meat", "seafood"], "PHARMA": ["pharmacy"]}
+    selected = list(Batch.objects.select_related("product").all())
+    if zone not in cats and zone != "ALL": return Response({"detail": "Unknown storage zone"}, status=400)
+    if zone != "ALL": selected = [b for b in selected if b.product.category.lower().strip() in cats[zone]]
+    for b in selected:
+        b.current_temp = float(target) if target is not None else b.product.optimal_temp + offset
+        if b.current_temp > b.product.optimal_temp + 1:
+            _log("TEMP_ALERT_LOGGED", b.product, b, details=f"Storage at {b.current_temp:.1f}°C; target is {b.product.optimal_temp:.1f}°C", request=request)
+        _recalc(b, b.product); b.save(update_fields=["current_temp", "predicted_expiry", "status"])
+    state, _ = TemperatureSimulation.objects.get_or_create(pk=1)
+    state.zone, state.temp_offset, state.target_temp, state.active, state.updated_at = zone, offset, target, True, timezone.now(); state.save()
+    result = _dashboard(); result["simulation_result"] = {"zone": zone, "temp_offset": offset, "target_temp": target, "affected_batches": len(selected)}
+    return Response(result)
+
+@api_view(["POST"])
+def reset_simulation(request):
+    affected = 0
+    for b in Batch.objects.select_related("product").all():
+        if b.baseline_temp is not None: b.current_temp = b.baseline_temp
+        _recalc(b, b.product); b.save(update_fields=["current_temp", "predicted_expiry", "status"]); affected += 1
+    state, _ = TemperatureSimulation.objects.get_or_create(pk=1)
+    state.zone, state.temp_offset, state.target_temp, state.active, state.updated_at = "ALL", 0, None, False, timezone.now(); state.save()
+    result = _dashboard(); result["simulation_result"] = {"zone": "ALL", "reset": True, "affected_batches": affected}
+    return Response(result)
+
+@api_view(["POST"])
+def apply_markdown(request):
+    ids = request.data.get("batch_ids")
+    qs = Batch.objects.filter(disposed=False).select_related("product")
+    if ids: qs = qs.filter(id__in=ids)
+    updates = []
+    for b in qs:
+        risk = _risk(b)
+        if risk["status"] not in ("AT_RISK", "CRITICAL"): continue
+        disc = int(risk["recommended_discount_percent"] or 20)
+        if b.markdown_percent != disc:
+            b.markdown_percent = disc; b.save(update_fields=["markdown_percent"])
+            _log("MARKDOWN_APPLIED", b.product, b, 0, b.quantity, int(risk["estimated_waste_units"] * b.product.base_price * (1-disc/100)), f"{disc}% discount applied", request)
+        updates.append({"batch_id": b.id, "discount_percent": disc, "status": risk["status"]})
+    return Response({"updated_batches": updates, "count": len(updates), "dashboard": _dashboard()})
+
+@api_view(["POST"])
+def batch_markdown(request, batch_id):
+    b = Batch.objects.filter(pk=batch_id, disposed=False).select_related("product").first()
+    if not b: return Response({"detail": "Active batch not found."}, status=404)
+    risk = _risk(b)
+    if risk["status"] == "HEALTHY": return Response({"detail": "This batch does not need a markdown."}, status=409)
+    disc = int(risk["recommended_discount_percent"] or 20)
+    if b.markdown_percent is None:
+        b.markdown_percent = disc; b.save(update_fields=["markdown_percent"])
+        _log("MARKDOWN_APPLIED", b.product, b, units=b.quantity, impact=risk["estimated_waste_units"] * b.product.base_price * (1-disc/100), details=f"{disc}% discount applied to {b.quantity} units", request=request)
+    return Response({"batch_id": b.id, "discount_percent": b.markdown_percent, "dashboard": _dashboard()})
+
+@api_view(["POST"])
+def dispose_batch(request, batch_id):
+    b = Batch.objects.filter(pk=batch_id, disposed=False).select_related("product").first()
+    if not b: return Response({"detail": "Active batch not found."}, status=404)
+    if b.predicted_expiry > date.today() and b.printed_expiry > date.today(): return Response({"detail": "This batch has not reached its expiry date."}, status=409)
+    units=b.quantity; b.quantity=0; b.disposed=True; b.save(update_fields=["quantity", "disposed"])
+    _log("BATCH_EXPIRED_DISPOSED", b.product, b, -units, units, units*b.product.base_price, "Expired stock removed from sellable inventory", request)
+    return Response({"disposed_units": units, "dashboard": _dashboard()})
+
+@api_view(["GET"])
+def product_detail(request, product_id):
+    obj=Product.objects.filter(pk=product_id).first()
+    return Response(ProductSerializer(obj).data) if obj else Response({"detail":"Product not found"}, status=404)
+
+@api_view(["POST"])
+@parser_classes([MultiPartParser, FormParser])
+def import_inventory_csv(request):
+    upload=request.FILES.get("file")
+    if not upload or not upload.name.lower().endswith(".csv"): return Response({"detail":"Upload a .csv inventory file."},status=400)
+    try:
+        rows=list(csv.DictReader(StringIO(upload.read(5*1024*1024+1).decode("utf-8-sig"))))
+        created=0
+        with transaction.atomic():
+            for n,row in enumerate(rows,start=2):
+                data={str(k or "").strip().lower().replace(" ","_"):str(v or "").strip() for k,v in row.items()}
+                sku=data.get("sku","").upper(); name=data.get("product_name") or data.get("name")
+                if not sku or not name: raise ValueError(f"Row {n}: SKU and product_name are required.")
+                p=Product.objects.filter(sku=sku).first()
+                if not p: p=Product.objects.create(sku=sku,name=name,category=data.get("category") or "Uncategorized",base_price=float(data["base_price"]),optimal_temp=float(data.get("optimal_temp") or 4))
+                expiry=date.fromisoformat(data["printed_expiry"]); received=date.fromisoformat(data.get("received_date") or date.today().isoformat()); qty=int(data["quantity"]); temp=float(data.get("current_temp") or p.optimal_temp)
+                b=Batch.objects.create(product=p,quantity=qty,received_date=received,printed_expiry=expiry,predicted_expiry=expiry,current_temp=temp,baseline_temp=temp,status="healthy")
+                _recalc(b,p); b.save(update_fields=["predicted_expiry","status"]); _log("STOCK_ADDED",p,b,qty,qty,qty*p.base_price,"Imported from inventory CSV",request); created+=1
+        return Response({"created_batches":created,"dashboard":_dashboard()})
+    except (UnicodeDecodeError, csv.Error, KeyError, ValueError, TypeError) as exc: return Response({"detail":str(exc)},status=422)
+
+@api_view(["POST"])
+def clear_store(request):
+    if request.data.get("confirm") != "CLEAR ALL DATA": return Response({"detail":"Type \"CLEAR ALL DATA\" to confirm."},status=422)
+    ActivityLog.objects.all().delete(); SalesLog.objects.all().delete(); Batch.objects.all().delete(); Product.objects.all().delete(); TemperatureSimulation.objects.all().delete()
+    return Response(_dashboard())
+
+@api_view(["POST"])
+def demo_store(request):
+    if Product.objects.exists(): return Response({"detail":"Sample data can only be loaded into an empty store."},status=409)
+    call_command("seed_demo")
+    return Response(_dashboard())
+
+@api_view(["GET", "POST"])
+def sales(request):
+    if request.method == "GET":
+        days=max(1,min(365,int(request.query_params.get("days",30))))
+        return Response(SalesLogSerializer(SalesLog.objects.filter(date__gte=date.today()-timedelta(days=days-1)).order_by("date"), many=True).data)
+    try:
+        p=Product.objects.get(pk=request.data["product_id"]); units=int(request.data["units_sold"]); sold=date.fromisoformat(str(request.data.get("date") or date.today()))
+        if units < 1 or sold > date.today(): return Response({"detail":"Units must be positive and sale date cannot be in the future."}, status=422)
+        left=units
+        with transaction.atomic():
+            for b in Batch.objects.filter(product=p, disposed=False, quantity__gt=0).order_by("predicted_expiry","printed_expiry","id"):
+                take=min(left,b.quantity); b.quantity-=take; b.save(update_fields=["quantity"]); left-=take
+                if not left: break
+            if left: return Response({"detail":"Not enough on-hand inventory to record this sale."}, status=409)
+            row=SalesLog.objects.create(product=p,units_sold=units,date=sold)
+            _log("SALE_RECORDED",p,delta=-units,units=units,impact=units*p.base_price,details="Sale recorded",request=request)
+        return Response(SalesLogSerializer(row).data,status=201)
+    except Product.DoesNotExist: return Response({"detail":"Product not found"},status=404)
+    except (KeyError,ValueError,TypeError) as exc: return Response({"detail":str(exc)},status=422)
+
+def _history_queryset(request):
+    qs=ActivityLog.objects.all(); action=request.query_params.get("action_type")
+    if action and action.lower() not in ("all","all activity"): qs=qs.filter(action_type=action.upper())
+    search=request.query_params.get("search")
+    if search: qs=qs.filter(Q(product_name__icontains=search)|Q(sku__icontains=search)|Q(staff_name__icontains=search)|Q(details__icontains=search))
+    start=request.query_params.get("start_date"); end=request.query_params.get("end_date")
+    if start:
+        try: qs=qs.filter(created_at__date__gte=date.fromisoformat(start))
+        except ValueError: pass
+    if end:
+        try: qs=qs.filter(created_at__date__lte=date.fromisoformat(end))
+        except ValueError: pass
+    period=request.query_params.get("date_range","30d")
+    if not start and period.endswith("d"):
+        try: qs=qs.filter(created_at__gte=timezone.now()-timedelta(days=int(period[:-1])))
+        except ValueError: pass
+    return qs
+
+@api_view(["GET"])
+def history(request):
+    all_rows=ActivityLog.objects.all(); rows=_history_queryset(request)
+    summary={"total_sales_logged":sum(x.units_affected for x in all_rows.filter(action_type="SALE_RECORDED")),
+        "units_marked_down":sum(x.units_affected for x in all_rows.filter(action_type="MARKDOWN_APPLIED")),
+        "waste_prevented":round(sum(x.financial_impact for x in all_rows.filter(action_type="MARKDOWN_APPLIED")),2),
+        "disposed_expired_units":sum(x.units_affected for x in all_rows.filter(action_type="BATCH_EXPIRED_DISPOSED"))}
+    items=[{"id":x.id,"timestamp":x.created_at.isoformat(),"staff_name":x.staff_name,"action_type":x.action_type,"product_name":x.product_name,"sku":x.sku,"batch_id":x.batch_id,"quantity_delta":x.quantity_delta,"units_affected":x.units_affected,"financial_impact":x.financial_impact,"details":x.details} for x in rows]
+    return Response({"items":items,"summary":summary})
+
+@api_view(["GET"])
+def history_export(request):
+    out=StringIO(); w=csv.writer(out); w.writerow(["Timestamp","Staff","Action","Product","SKU","Batch ID","Quantity delta","Units affected","Financial impact","Details"])
+    for x in _history_queryset(request): w.writerow([x.created_at.isoformat(),x.staff_name,x.action_type,x.product_name,x.sku,x.batch_id or "",x.quantity_delta,x.units_affected,f"{x.financial_impact:.2f}",x.details])
+    response=HttpResponse(out.getvalue(),content_type="text/csv"); response["Content-Disposition"]='attachment; filename="freshstock-history.csv"'; return response
+
+@api_view(["POST"])
+def trigger_alerts(request):
+    batches=list(Batch.objects.filter(disposed=False).select_related("product").order_by("predicted_expiry")); tags=[]; alerts=[]; stock={p.id:0 for p in Product.objects.all()}
+    for b in batches:
+        p=b.product; stock[p.id]=stock.get(p.id,0)+b.quantity; risk=_risk(b)
+        level="CRITICAL" if risk["days_remaining"]<=2 or risk["status"]=="CRITICAL" else risk["status"]
+        if level not in ("AT_RISK","CRITICAL"): continue
+        discount=int(risk["recommended_discount_percent"] or 20); expiry=b.predicted_expiry.isoformat(); days=max(0,int(risk["days_remaining"]))
+        tags.append({"tag_id":f"batch-{b.id}","batch_id":b.id,"product_id":p.id,"sku":p.sku,"product_name":p.name,"quantity":b.quantity,"status":level,"predicted_expiry":expiry,"days_remaining":days,"discount_percent":discount,"original_price":p.base_price,"sale_price":round(p.base_price*(1-discount/100),2),"tag_text":f"{discount}% OFF · {p.name} · Batch #{b.id} · Use by {expiry}"})
+        alerts.append({"batch_id":b.id,"product_name":p.name,"sku":p.sku,"quantity":b.quantity,"status":level,"predicted_expiry":expiry,"days_remaining":days,"discount_percent":discount,"estimated_waste_units":risk["estimated_waste_units"]})
+    lines=[f"{x['status']}: {x['product_name']} (SKU {x['sku']}), batch #{x['batch_id']} — {x['quantity']} units, AI expiry {x['predicted_expiry']} ({x['days_remaining']} days), suggested {x['discount_percent']}% discount." for x in alerts]
+    message="Freshstock near-expiry alert\n"+("\n".join(lines) if lines else "No at-risk or critical batches found.")
+    notifications=[{"id":"manager-near-expiry","recipient_role":"store_manager","recipient_label":"Store manager","channels":["whatsapp","email"],"kind":"near_expiry","subject":f"{len(alerts)} batches need near-expiry attention","whatsapp":{"to":"SIMULATED_STORE_MANAGER","type":"text","text":message},"email":{"to":"SIMULATED_STORE_MANAGER","subject":f"Freshstock: {len(alerts)} batches need attention","body":message},"simulated":True}]
+    reorders=[]
+    for p in Product.objects.order_by("name"):
+        h=_sales(p.id); avg=sum(x.units_sold for x in h)/max(1,len(h)); threshold=max(1,round(avg*14)); onhand=stock.get(p.id,0)
+        if onhand<=threshold:
+            qty=max(threshold*2-onhand,threshold); reorders.append({"product_id":p.id,"product_name":p.name,"sku":p.sku,"category":p.category,"on_hand_units":onhand,"avg_daily_sales":round(avg,1),"reorder_threshold":threshold,"recommended_reorder_units":qty})
+            text=f"Reorder request: {p.name} (SKU {p.sku}) has {onhand} units on hand; 14-day reorder threshold is {threshold}. Suggested reorder: {qty} units."
+            notifications.append({"id":f"supplier-reorder-{p.id}","recipient_role":"supplier","recipient_label":f"{p.category} supplier (simulated)","channels":["whatsapp","email"],"kind":"low_stock_reorder","subject":f"Reorder request: {p.name} · {p.sku}","whatsapp":{"to":f"SIMULATED_SUPPLIER_{p.sku}","type":"text","text":text},"email":{"to":f"SIMULATED_SUPPLIER_{p.sku}","subject":f"Freshstock reorder request — {p.sku}","body":text},"simulated":True})
+    return Response({"triggered_at":timezone.localtime().isoformat(timespec="seconds"),"simulated":True,"summary":{"at_risk_batches":len(alerts),"discount_tags":len(tags),"supplier_reorders":len(reorders),"notifications":len(notifications)},"discount_tags":tags,"near_expiry_batches":alerts,"reorder_alerts":reorders,"notifications":notifications})
+
+@api_view(["POST"])
+@parser_classes([MultiPartParser, FormParser])
+def scan_label(request):
+    upload=request.FILES.get("file")
+    if not upload: return Response({"detail":"Upload an image file."},status=400)
+    if not (upload.content_type or "").lower().startswith("image/"):
+        return Response({"detail":"Upload an image file (for example PNG or JPEG)."},status=415)
+    try:
+        from PIL import Image
+        raw_bytes=upload.read(10*1024*1024+1)
+        if not raw_bytes: return Response({"detail":"Uploaded image is empty."},status=400)
+        if len(raw_bytes)>10*1024*1024: return Response({"detail":"Image exceeds the 10 MB upload limit."},status=413)
+        image=Image.open(BytesIO(raw_bytes)).convert("RGB")
+        if image.width*image.height>25_000_000: return Response({"detail":"Image dimensions exceed the 25 megapixel limit."},status=413)
+        api_key=os.getenv("AI_API_KEY") or os.getenv("OPENAI_API_KEY")
+        provider=os.getenv("AI_PROVIDER","openai").lower()
+        if api_key and provider == "gemini":
+            import httpx
+            model=os.getenv("AI_VISION_MODEL","gemini-2.0-flash")
+            response=httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}",timeout=30,json={"contents":[{"parts":[{"text":"Extract product_name, sku, batch_number, quantity (integer), printed_expiry (ISO YYYY-MM-DD), and recommended_storage_temp (number Celsius) from the package image. Return JSON only; use null if unknown."},{"inline_data":{"mime_type":upload.content_type or "image/jpeg","data":base64.b64encode(raw_bytes).decode("ascii")}}]}],"generationConfig":{"responseMimeType":"application/json"}})
+            response.raise_for_status(); fields=json.loads(response.json()["candidates"][0]["content"]["parts"][0]["text"])
+            exp=fields.get("printed_expiry")
+            return Response({"product_name":fields.get("product_name"),"sku":fields.get("sku"),"batch_number":fields.get("batch_number"),"quantity":fields.get("quantity"),"printed_expiry":exp,"expiry_date":exp,"recommended_storage_temp":fields.get("recommended_storage_temp"),"extraction_method":"gemini_vision"})
+        if api_key:
+            import httpx
+            mime=upload.content_type or "image/jpeg"
+            model=os.getenv("AI_VISION_MODEL",os.getenv("OPENAI_VISION_MODEL","gpt-4o-mini"))
+            response=httpx.post("https://api.openai.com/v1/chat/completions",timeout=30,headers={"Authorization":f"Bearer {api_key}"},json={
+                "model":model,"response_format":{"type":"json_object"},"messages":[{"role":"user","content":[
+                    {"type":"text","text":"Extract product_name, sku, batch_number, quantity (integer), printed_expiry (ISO YYYY-MM-DD), and recommended_storage_temp (number Celsius) from this product package. Return JSON only; use null for fields not found."},
+                    {"type":"image_url","image_url":{"url":f"data:{mime};base64,{base64.b64encode(raw_bytes).decode('ascii')}"}}]}]})
+            response.raise_for_status(); fields=json.loads(response.json()["choices"][0]["message"]["content"])
+            exp=fields.get("printed_expiry") or fields.get("expiry_date")
+            return Response({"product_name":fields.get("product_name"),"sku":fields.get("sku"),"batch_number":fields.get("batch_number"),"quantity":fields.get("quantity"),"printed_expiry":exp,"expiry_date":exp,"recommended_storage_temp":fields.get("recommended_storage_temp"),"extraction_method":"openai_vision"})
+        import pytesseract
+        raw=pytesseract.image_to_string(image)
+    except Exception as exc: return Response({"detail":"OCR could not read this image. Install Tesseract OCR and try again."},status=503)
+    expiry=re.search(r"(?:EXP(?:IRY)?|BEST\s*BEFORE)\s*[:#-]?\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[-/.]\d{4})",raw,re.I)
+    date_value=None
+    if expiry:
+        val=expiry.group(1)
+        for fmt in ("%Y-%m-%d","%Y/%m/%d","%Y.%m.%d","%d/%m/%Y","%d-%m-%Y","%d.%m.%Y","%m/%d/%Y","%m-%d-%Y","%m.%d.%Y","%d/%m/%y","%d-%m-%y","%m/%Y","%m-%Y"):
+            try:
+                dt=datetime.strptime(val,fmt)
+                if fmt in ("%m/%Y","%m-%Y"):
+                    import calendar
+                    date_value=date(dt.year,dt.month,calendar.monthrange(dt.year,dt.month)[1])
+                else: date_value=dt.date()
+                break
+            except ValueError: continue
+    qty=re.search(r"(?:QTY|QUANTITY)\s*[:#-]?\s*(\d+)",raw,re.I); batch=re.search(r"(?:BATCH|LOT)\s*[:#-]?\s*([A-Z0-9-]+)",raw,re.I)
+    lines=[x.strip() for x in raw.splitlines() if x.strip()]
+    sku_match=re.search(r"(?:SKU|ITEM\s*NO)\s*[:#-]?\s*([A-Z0-9-]+)",raw,re.I)
+    temp_match=re.search(r"(?:STORE|STORAGE)\s*(?:AT|TEMP(?:ERATURE)?)?\s*[:#-]?\s*(-?\d+(?:\.\d+)?)\s*°?\s*C",raw,re.I)
+    expiry_iso=date_value.isoformat() if date_value else None
+    return Response({"product_name":lines[0] if lines else None,"sku":sku_match.group(1) if sku_match else None,"batch_number":batch.group(1) if batch else None,"quantity":int(qty.group(1)) if qty else None,"printed_expiry":expiry_iso,"expiry_date":expiry_iso,"recommended_storage_temp":float(temp_match.group(1)) if temp_match else None,"extraction_method":"local_ocr_fallback"})

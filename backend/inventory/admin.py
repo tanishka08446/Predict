@@ -1,0 +1,45 @@
+from django.contrib import admin
+from .models import ActivityLog, Batch, Product, SalesLog, StaffUser, TemperatureSimulation
+
+@admin.register(Product)
+class ProductAdmin(admin.ModelAdmin):
+    list_display = ("sku", "name", "category", "base_price", "optimal_temp")
+    search_fields = ("sku", "name", "category")
+    list_filter = ("category",)
+    ordering = ("name",)
+
+@admin.register(Batch)
+class BatchAdmin(admin.ModelAdmin):
+    list_display = ("id", "product", "quantity", "status", "printed_expiry", "predicted_expiry", "current_temp", "markdown_percent", "disposed")
+    search_fields = ("product__sku", "product__name")
+    list_filter = ("status", "disposed", "printed_expiry", "predicted_expiry")
+    date_hierarchy = "predicted_expiry"
+    list_select_related = ("product",)
+
+@admin.register(SalesLog)
+class SalesLogAdmin(admin.ModelAdmin):
+    list_display = ("date", "product", "units_sold")
+    search_fields = ("product__sku", "product__name")
+    list_filter = ("date",)
+    date_hierarchy = "date"
+
+@admin.register(ActivityLog)
+class ActivityLogAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "staff_name", "action_type", "product_name", "sku", "quantity_delta", "financial_impact")
+    search_fields = ("staff_name", "product_name", "sku", "details")
+    list_filter = ("action_type", "created_at")
+    date_hierarchy = "created_at"
+    readonly_fields = tuple(field.name for field in ActivityLog._meta.fields)
+    def has_add_permission(self, request): return False
+
+@admin.register(TemperatureSimulation)
+class TemperatureSimulationAdmin(admin.ModelAdmin):
+    list_display = ("id", "zone", "temp_offset", "target_temp", "active", "updated_at")
+
+@admin.register(StaffUser)
+class StaffUserAdmin(admin.ModelAdmin):
+    list_display = ("email", "full_name", "is_active", "created_at")
+    search_fields = ("email", "full_name")
+    list_filter = ("is_active",)
+    readonly_fields = ("password_hash", "created_at")
+    def has_add_permission(self, request): return False

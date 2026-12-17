@@ -267,7 +267,7 @@ function InventoryDashboard({ user, onLogout }) {
   }
 
   const importMallDataset = async () => {
-    const datasetProductCount = dashboard.products.filter((product) => /^(FRU|VEG|DAI|NUT|SPC|CHP|CHC|BKB)-\d+$/i.test(product.sku || '')).length
+    const datasetProductCount = dashboard.products.filter((product) => /^(MALL-)?(FRU|VEG|DAI|NUT|SPC|CHP|CHC|BKB)-\d+$/i.test(product.sku || '')).length
     if (datasetProductCount >= 1000) {
       setToast('The 1,000-row mall dataset is already in this store.')
       window.setTimeout(() => setToast(''), 4000)
@@ -278,7 +278,38 @@ function InventoryDashboard({ user, onLogout }) {
     try {
       const fileResponse = await fetch(`${import.meta.env.BASE_URL}data/freshstock-1000-mall-import.csv`)
       if (!fileResponse.ok) throw new Error('The supplied dataset could not be loaded.')
-      const fileBlob = await fileResponse.blob()
+      const fileText = (await fileResponse.text()).replace(/^\uFEFF/, '')
+      const parseCsvLine = (line) => {
+        const cells = []; let value = ''; let quoted = false
+        for (let index = 0; index < line.length; index += 1) {
+          const character = line[index]
+          if (character === '"' && line[index + 1] === '"' && quoted) { value += '"'; index += 1 }
+          else if (character === '"') quoted = !quoted
+          else if (character === ',' && !quoted) { cells.push(value); value = '' }
+          else value += character
+        }
+        cells.push(value)
+        return cells
+      }
+      const lines = fileText.split(/\r?\n/).filter(Boolean)
+      const headers = parseCsvLine(lines.shift() || '')
+      const skuColumn = headers.indexOf('sku')
+      const nameColumn = headers.indexOf('product_name')
+      const existingProducts = new Map(dashboard.products.map((product) => [String(product.sku).toLowerCase(), product]))
+      let skuConflicts = 0
+      const quoteCsv = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`
+      const safeCsv = [headers.map(quoteCsv).join(','), ...lines.map((line) => {
+        const row = parseCsvLine(line)
+        const sku = String(row[skuColumn] || '')
+        const existing = existingProducts.get(sku.toLowerCase())
+        const normalizeName = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+        if (existing && normalizeName(existing.name) !== normalizeName(row[nameColumn])) {
+          row[skuColumn] = `MALL-${sku}`
+          skuConflicts += 1
+        }
+        return row.map(quoteCsv).join(',')
+      })].join('\r\n')
+      const fileBlob = new Blob([`\uFEFF${safeCsv}`], { type: 'text/csv;charset=utf-8' })
       const form = new FormData()
       form.append('file', new File([fileBlob], 'freshstock-1000-mall-import.csv', { type: 'text/csv' }))
       const response = await fetch('/api/import-inventory-csv', { method: 'POST', credentials: 'include', body: form })
@@ -286,7 +317,7 @@ function InventoryDashboard({ user, onLogout }) {
       if (!response.ok) throw new Error(result.detail || 'Dataset import failed.')
       acceptDashboard(result.dashboard)
       const count = result.imported_batches ?? result.created_batches ?? 1000
-      setToast(`${count} mall dataset batches imported · existing stock kept`)
+      setToast(`${count} mall dataset batches imported · existing stock kept${skuConflicts ? ` · ${skuConflicts} conflicting SKU prefixed MALL-` : ''}`)
       window.setTimeout(() => setToast(''), 6000)
     } catch (error) {
       setToast(error.message || 'Dataset import failed')

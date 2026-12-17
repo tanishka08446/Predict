@@ -16,7 +16,6 @@ class Batch(models.Model):
     printed_expiry = models.DateField()
     predicted_expiry = models.DateField(db_index=True)
     current_temp = models.FloatField()
-    baseline_temp = models.FloatField(null=True, blank=True)
     markdown_percent = models.IntegerField(null=True, blank=True)
     disposed = models.BooleanField(default=False)
     status = models.CharField(max_length=24, db_index=True)
@@ -45,14 +44,6 @@ class ActivityLog(models.Model):
     class Meta:
         db_table = "inventory_history"
         ordering = ["-created_at", "-id"]
-
-class TemperatureSimulation(models.Model):
-    zone = models.CharField(max_length=32, default="ALL")
-    temp_offset = models.FloatField(default=0)
-    target_temp = models.FloatField(null=True, blank=True)
-    active = models.BooleanField(default=False)
-    updated_at = models.DateTimeField(null=True, blank=True)
-    class Meta: db_table = "temperature_simulation"
 
 class StaffUser(models.Model):
     email = models.CharField(max_length=254, unique=True, db_index=True)

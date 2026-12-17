@@ -2,7 +2,7 @@ import random
 from datetime import date, timedelta
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from inventory.models import Batch, Product, SalesLog, TemperatureSimulation
+from inventory.models import Batch, Product, SalesLog
 from inventory.ai_engine import calculate_waste_risk, predict_effective_expiry
 
 ITEMS = [
@@ -26,7 +26,6 @@ class Command(BaseCommand):
             for offset,quantity,temp_delta in ((3,qty,0),(18,max(4,qty//2),0.2),(1,max(3,qty//3),3.5)):
                 received=today-timedelta(days=4); printed=today+timedelta(days=offset)
                 pred=predict_effective_expiry(printed,received,p.optimal_temp,p.optimal_temp+temp_delta)
-                b=Batch.objects.create(product=p,quantity=quantity,received_date=received,printed_expiry=printed,predicted_expiry=pred,current_temp=p.optimal_temp+temp_delta,baseline_temp=p.optimal_temp+temp_delta,status="healthy")
+                b=Batch.objects.create(product=p,quantity=quantity,received_date=received,printed_expiry=printed,predicted_expiry=pred,current_temp=p.optimal_temp+temp_delta,status="healthy")
                 b.status=calculate_waste_risk(p.id,quantity,pred,list(SalesLog.objects.filter(product=p).order_by("date")),optimal_temp=p.optimal_temp,current_temp=b.current_temp,printed_expiry=printed)["status"].lower(); b.save(update_fields=["status"])
-        TemperatureSimulation.objects.get_or_create(pk=1)
         self.stdout.write(self.style.SUCCESS(f"Loaded demo inventory for {len(ITEMS)} products."))

@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import ActivityLog, Batch, Product, SalesLog, StaffUser, TemperatureSimulation
+from .models import ActivityLog, Batch, Product, SalesLog, StaffUser
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
@@ -31,10 +31,6 @@ class ActivityLogAdmin(admin.ModelAdmin):
     date_hierarchy = "created_at"
     readonly_fields = tuple(field.name for field in ActivityLog._meta.fields)
     def has_add_permission(self, request): return False
-
-@admin.register(TemperatureSimulation)
-class TemperatureSimulationAdmin(admin.ModelAdmin):
-    list_display = ("id", "zone", "temp_offset", "target_temp", "active", "updated_at")
 
 @admin.register(StaffUser)
 class StaffUserAdmin(admin.ModelAdmin):

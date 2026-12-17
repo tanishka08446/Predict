@@ -8,7 +8,7 @@ import { useCurrency } from './context/CurrencyContext.jsx'
 import {
   Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Boxes, CalendarDays,
   Check, ChevronDown, CircleHelp, Clock3, FileClock, LayoutDashboard, Leaf, LogOut, Moon, Package, RefreshCw, ShoppingCart, X,
-  RotateCcw, Search, Settings2, ShieldCheck, Sparkles, Sun, Thermometer, TrendingUp, Truck, Zap,
+  Search, Settings2, ShieldCheck, Sparkles, Sun, Thermometer, TrendingUp, Truck, Zap,
 } from 'lucide-react'
 
 const ForecastChart = lazy(() => import('./ForecastChart.jsx'))
@@ -105,24 +105,12 @@ function InventoryDashboard({ user, onLogout }) {
   const [recordSaleOpen, setRecordSaleOpen] = useState(false)
   const [alertCenterOpen, setAlertCenterOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
-  const [temperatureZone, setTemperatureZone] = useState('ALL')
-  const [tempOffset, setTempOffset] = useState(0)
-  const [simulatorStatus, setSimulatorStatus] = useState('baseline')
-  const [simulatorError, setSimulatorError] = useState('')
-  const debounceTimer = useRef(null)
-  const simulationRevision = useRef(0)
-  const simulationQueue = useRef(Promise.resolve())
 
   const acceptDashboard = (data) => {
     setDashboard({ ...EMPTY_DASHBOARD, ...data, batches: data.batches || [], products: data.products || [] })
     setHasLiveData(true)
     setDataSource(window.__FRESHSTOCK_LOCAL_MODE__ ? 'local' : 'live')
     setSelectedId((current) => data.batches.some((batch) => batch.id === current) ? current : data.batches.find((batch) => statusOf(batch) !== 'HEALTHY')?.id ?? data.batches[0]?.id)
-    if (data.temperature_simulation) {
-      setTemperatureZone(data.temperature_simulation.zone || 'ALL')
-      setTempOffset(Number(data.temperature_simulation.temp_offset) || 0)
-      setSimulatorStatus(data.temperature_simulation.active ? 'active' : 'baseline')
-    }
   }
 
   const refreshDashboard = async () => {
@@ -142,64 +130,6 @@ function InventoryDashboard({ user, onLogout }) {
       setDataSource('offline')
       throw error
     }
-  }
-
-  const queueTemperatureSimulation = (zone, offset) => {
-    const revision = ++simulationRevision.current
-    if (debounceTimer.current) window.clearTimeout(debounceTimer.current)
-    setTemperatureZone(zone)
-    setTempOffset(offset)
-    setSimulatorError('')
-    setSimulatorStatus('queued')
-    debounceTimer.current = window.setTimeout(() => {
-      simulationQueue.current = simulationQueue.current.catch(() => {}).then(async () => {
-        if (revision !== simulationRevision.current) return
-        setSimulatorStatus('updating')
-        try {
-          const response = await fetch('/api/simulate-temp', {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ zone, temp_offset: offset }),
-          })
-          const data = await response.json()
-          if (!response.ok) throw new Error(data.detail || 'Temperature simulation failed.')
-          if (revision !== simulationRevision.current) return
-          acceptDashboard(data)
-          setSimulatorStatus('active')
-        } catch (error) {
-          if (revision === simulationRevision.current) {
-            setSimulatorStatus('error')
-            setSimulatorError(error.message || 'Could not update simulated temperatures.')
-          }
-        }
-      })
-    }, 300)
-  }
-
-  const resetTemperatureSimulation = () => {
-    const revision = ++simulationRevision.current
-    if (debounceTimer.current) window.clearTimeout(debounceTimer.current)
-    setSimulatorStatus('updating')
-    setSimulatorError('')
-    simulationQueue.current = simulationQueue.current.catch(() => {}).then(async () => {
-      if (revision !== simulationRevision.current) return
-      try {
-        const response = await fetch('/api/reset-simulation', { method: 'POST', credentials: 'include' })
-        const data = await response.json()
-        if (!response.ok) throw new Error(data.detail || 'Could not reset simulated temperatures.')
-        if (revision !== simulationRevision.current) return
-        acceptDashboard(data)
-        setTemperatureZone('ALL')
-        setTempOffset(0)
-        setSimulatorStatus('baseline')
-      } catch (error) {
-        if (revision === simulationRevision.current) {
-          setSimulatorStatus('error')
-          setSimulatorError(error.message || 'Could not restore baseline temperatures.')
-        }
-      }
-    })
   }
 
   useEffect(() => {
@@ -359,15 +289,14 @@ function InventoryDashboard({ user, onLogout }) {
       <a href="#overview" className="mb-6 flex items-center gap-3 px-1"><span className="grid h-10 w-10 place-items-center rounded-[14px] bg-gradient-to-br from-emerald-500 to-forest text-white shadow-lg shadow-forest/20"><Leaf size={20} /></span><span><strong className="block text-[16px] font-semibold tracking-[-.045em] text-main">Freshstock <span className="text-forest dark:text-emerald-300">AI</span></strong><small className="text-[9px] font-semibold uppercase tracking-[.17em] text-muted">inventory intelligence</small></span></a>
       <button type="button" className="mb-7 flex items-center gap-2.5 rounded-xl border border-line bg-subtle/70 px-3 py-2.5 text-left transition hover:border-forest/20 hover:bg-subtle"><span className="grid h-8 w-8 place-items-center rounded-lg bg-panel text-forest shadow-sm dark:text-emerald-300"><Boxes size={15} /></span><span className="min-w-0 flex-1"><span className="block text-[10px] font-semibold text-main">Store #04 — Main Hub</span><span className="mt-0.5 block text-[8px] text-muted">Active location</span></span><ChevronDown size={14} className="text-muted" /></button>
       <p className="section-label">workspace</p>
-      <nav className="space-y-1"><a className="nav-item active" href="#overview"><LayoutDashboard size={17} />Overview</a><a className="nav-item" href="#inventory"><Boxes size={17} />FEFO Inventory<span className="nav-count">{batches.length}</span></a><a className="nav-item" href="#simulator"><Thermometer size={17} />Cold-Storage IoT</a><a className="nav-item" href="#forecast"><TrendingUp size={17} />Predictive Analytics</a><button type="button" className="nav-item w-full" onClick={() => setAlertCenterOpen(true)}><Bell size={17} />Action Alerts<span className="ml-auto rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">{riskCount}</span></button><a className="nav-item" href="#history"><FileClock size={17} />History</a></nav>
+      <nav className="space-y-1"><a className="nav-item active" href="#overview"><LayoutDashboard size={17} />Overview</a><a className="nav-item" href="#inventory"><Boxes size={17} />FEFO Inventory<span className="nav-count">{batches.length}</span></a><a className="nav-item" href="#forecast"><TrendingUp size={17} />Predictive Analytics</a><button type="button" className="nav-item w-full" onClick={() => setAlertCenterOpen(true)}><Bell size={17} />Action Alerts<span className="ml-auto rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">{riskCount}</span></button><a className="nav-item" href="#history"><FileClock size={17} />History</a></nav>
       <div className="mt-auto rounded-2xl border border-line bg-subtle p-4"><span className="mb-3 grid h-8 w-8 place-items-center rounded-xl bg-panel text-forest shadow-sm"><Sparkles size={15} /></span><p className="text-xs font-semibold text-main">Less waste, more fresh.</p><p className="mt-1 text-[10px] leading-relaxed text-muted">Smart sell-through forecasts keep stock moving.</p></div>
       <div className="mt-5 flex items-center gap-2.5 border-t border-line pt-5"><div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-mint text-xs font-bold uppercase text-forest">{user.full_name.split(/\s+/).slice(0, 2).map((part) => part[0]).join('')}</div><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold text-main">{user.full_name}</p><p className="truncate text-[9px] text-muted">{user.email}</p></div><button type="button" onClick={onLogout} className="icon-button h-8 w-8 shrink-0" aria-label="Sign out" title="Sign out"><LogOut size={14} /></button></div>
     </aside>
 
-    <nav aria-label="Mobile navigation" className="fixed inset-x-3 bottom-3 z-30 grid grid-cols-6 rounded-2xl border border-line bg-panel/95 p-1.5 shadow-2xl backdrop-blur-xl lg:hidden">
+    <nav aria-label="Mobile navigation" className="fixed inset-x-3 bottom-3 z-30 grid grid-cols-5 rounded-2xl border border-line bg-panel/95 p-1.5 shadow-2xl backdrop-blur-xl lg:hidden">
       <a href="#overview" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-forest dark:text-emerald-300"><LayoutDashboard size={16} /><span className="text-[8px] font-semibold">Home</span></a>
       <a href="#inventory" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><Boxes size={16} /><span className="text-[8px] font-semibold">FEFO</span></a>
-      <a href="#simulator" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><Thermometer size={16} /><span className="text-[8px] font-semibold">Storage</span></a>
       <a href="#forecast" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><TrendingUp size={16} /><span className="text-[8px] font-semibold">Forecast</span></a>
       <button type="button" onClick={() => setAlertCenterOpen(true)} className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><Bell size={16} /><span className="text-[8px] font-semibold">Alerts</span></button>
       <a href="#history" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><FileClock size={16} /><span className="text-[8px] font-semibold">History</span></a>
@@ -381,7 +310,7 @@ function InventoryDashboard({ user, onLogout }) {
           <Metric label="Total active batches" value={number(kpis.batch_count ?? batches.length)} detail={`${number(kpis.product_count ?? 0)} products tracked`} icon={Boxes} color="bg-emerald-500" />
           <Metric label="High-risk expiring value" value={formatCurrency(kpis.at_risk_stock_value)} detail={`${riskCount} batches need attention`} icon={AlertTriangle} color="bg-amber-500" warning />
           <Metric label="Potential waste saved" value={formatCurrency(potentialWasteSaved)} detail={discountedCount ? `Markdown applied to ${discountedCount} of ${riskCount} at-risk batches` : 'Estimated markdown recovery'} icon={Leaf} color="bg-teal-500" />
-          <Metric label="Cold-storage health" value={`${coldHealth}%`} detail={coldHealth >= 90 ? 'Temperature range is stable' : 'Review temperature variance'} icon={Thermometer} color={coldHealth >= 90 ? 'bg-sky-500' : 'bg-red-500'} warning={coldHealth < 90} />
+          <Metric label="Storage temperature health" value={`${coldHealth}%`} detail="Based on recorded batch temperatures" icon={Thermometer} color={coldHealth >= 90 ? 'bg-sky-500' : 'bg-red-500'} warning={coldHealth < 90} />
         </section>
 
         <details className="panel mt-4 overflow-hidden" open={false}>
@@ -395,23 +324,7 @@ function InventoryDashboard({ user, onLogout }) {
           </div>
         </details>
 
-        <section id="simulator" aria-labelledby="temperature-simulator-title" className="panel mt-4 overflow-hidden border-sky-500/10 p-4 sm:p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-500/10 text-sky-700 dark:text-sky-300"><Thermometer size={19} /></span><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 id="temperature-simulator-title" className="text-[13px] font-semibold tracking-[-.02em] text-main">Cold-Storage IoT Simulator</h2><span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[8px] font-bold uppercase tracking-wide ${simulatorStatus === 'error' ? 'bg-red-500/10 text-red-700 dark:text-red-300' : simulatorStatus === 'updating' || simulatorStatus === 'queued' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : simulatorStatus === 'active' ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}><span className={`h-1.5 w-1.5 rounded-full ${simulatorStatus === 'error' ? 'bg-red-500' : simulatorStatus === 'updating' || simulatorStatus === 'queued' ? 'bg-amber-500' : simulatorStatus === 'active' ? 'bg-sky-500' : 'bg-emerald-500'}`} />{simulatorStatus === 'queued' ? 'CHANGE QUEUED' : simulatorStatus === 'updating' ? 'RECALCULATING' : simulatorStatus === 'error' ? 'UPDATE FAILED' : simulatorStatus === 'active' ? (tempOffset === 0 ? 'AT TARGET' : `SIMULATING ${tempOffset > 0 ? '+' : ''}${tempOffset.toFixed(1)}°C`) : 'BASELINE TEMPERATURES'}</span></div><p className="mt-1 text-[10px] leading-relaxed text-muted">Change a storage zone to recalculate AI expiry, waste risk, sell-through, and dashboard KPIs in real time.</p></div></div>
-            <button type="button" onClick={resetTemperatureSimulation} disabled={dataSource !== 'live' || simulatorStatus === 'updating' || simulatorStatus === 'baseline'} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-[10px] font-semibold text-muted transition hover:border-forest/20 hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50"><RotateCcw size={12} />Reset</button>
-          </div>
-
-          <div className="mt-4 grid gap-4 border-t border-line pt-4 lg:grid-cols-[minmax(190px,0.8fr)_minmax(280px,1.2fr)] lg:items-center">
-            <label className="space-y-1.5"><span className="block text-[9px] font-semibold uppercase tracking-[.1em] text-muted">Storage zone</span><select aria-label="Simulator storage zone" value={temperatureZone} onChange={(event) => queueTemperatureSimulation(event.target.value, tempOffset)} disabled={dataSource !== 'live' || simulatorStatus === 'updating'} className="control h-10 w-full px-3 text-[10px] disabled:opacity-60"><option value="ALL">All cold storage</option><option value="DAIRY_PRODUCE">Dairy &amp; Produce · target 3–4°C</option><option value="MEAT">Meat &amp; seafood · target 2°C</option><option value="PHARMA">Ambient pharma · target 20°C</option></select></label>
-
-            <div className="min-w-0"><div className="mb-1.5 flex items-center justify-between gap-3"><label htmlFor="temperature-offset" className="text-[9px] font-semibold uppercase tracking-[.1em] text-muted">Temperature offset</label><output htmlFor="temperature-offset" className={`rounded-md px-2 py-1 text-[10px] font-bold tabular-nums ${tempOffset > 3.5 ? 'bg-red-500/10 text-red-700 dark:text-red-300' : tempOffset > 0 ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}>{tempOffset > 0 ? '+' : ''}{tempOffset.toFixed(1)}°C</output></div><input id="temperature-offset" aria-label="Temperature offset in degrees Celsius" type="range" min="-2" max="10" step="0.5" value={tempOffset} onChange={(event) => queueTemperatureSimulation(temperatureZone, Number(event.target.value))} disabled={dataSource !== 'live' || simulatorStatus === 'updating'} className="h-2 w-full cursor-pointer accent-emerald-600 disabled:cursor-not-allowed disabled:opacity-50" /><div className="mt-1 flex justify-between text-[8px] tabular-nums text-muted"><span>−2.0°C · cooler</span><span>+10.0°C · warmer</span></div></div>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><div className="flex flex-wrap gap-1.5"><span className="mr-1 self-center text-[8px] font-semibold uppercase tracking-[.1em] text-muted">Quick presets</span>{[{ label: 'Optimal · 0°C', value: 0 }, { label: 'Door left open · +3.5°C', value: 3.5 }, { label: 'Compressor failure · +7°C', value: 7 }].map((preset) => <button key={preset.value} type="button" onClick={() => queueTemperatureSimulation(temperatureZone, preset.value)} disabled={dataSource !== 'live' || simulatorStatus === 'updating'} className={`rounded-lg border px-2.5 py-1.5 text-[9px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${tempOffset === preset.value ? 'border-forest/20 bg-forest/10 text-forest dark:text-emerald-300' : 'border-line bg-panel text-muted hover:border-forest/20 hover:bg-subtle'}`}>{preset.label}</button>)}</div><p className="text-[8px] text-muted">Offsets are measured from each product’s target temperature.</p></div>
-          {simulatorError && <p role="alert" className="mt-3 rounded-lg border border-red-500/15 bg-red-500/5 px-3 py-2 text-[9px] text-red-700 dark:text-red-300">{simulatorError}</p>}
-        </section>
-
-        {batches.length === 0 ? <section className="mt-5 panel overflow-hidden p-6 sm:p-9"><div className="mx-auto max-w-3xl text-center"><span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-forest/10 text-forest dark:text-emerald-300"><Boxes size={24} /></span><p className="mt-5 text-[9px] font-bold uppercase tracking-[.18em] text-forest dark:text-emerald-300">Store onboarding</p><h2 className="mt-2 text-xl font-semibold tracking-tight text-main sm:text-2xl">Your inventory starts here</h2><p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-muted">This clean workspace has no sample stock. Add a first shipment and try each step of the inventory workflow yourself.</p><div className="mt-6 grid gap-3 text-left sm:grid-cols-2 xl:grid-cols-5">{[['01','Add stock','Enter a product and its batch details.'],['02','FEFO & AI expiry','See predicted expiry and sell-through risk.'],['03','Temperature simulation','Adjust a storage zone to recalculate spoilage.'],['04','Dynamic markdowns','Apply suggested discounts to at-risk batches.'],['05','History log','Review every stock, sale, and markdown action.']].map(([step,title,description]) => <article key={step} className="rounded-2xl border border-line bg-subtle/45 p-3.5"><span className="text-[9px] font-bold tracking-widest text-forest dark:text-emerald-300">{step}</span><h3 className="mt-2 text-[10px] font-semibold text-main">{title}</h3><p className="mt-1 text-[9px] leading-relaxed text-muted">{description}</p></article>)}</div><div className="mt-6 grid gap-3 sm:grid-cols-2"><button onClick={() => setAddStockOpen(true)} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-2xl bg-forest px-5 py-4 text-xs font-semibold text-white transition hover:bg-forest-dark"><Package size={19} />Add First Batch</button><button onClick={() => setCsvImportOpen(true)} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-2xl border border-line bg-subtle/60 px-5 py-4 text-xs font-semibold text-main transition hover:border-forest/30 hover:bg-subtle"><FileClock size={19} />Import Excel inventory</button></div><p className="mt-5 text-[9px] text-muted">{window.__FRESHSTOCK_LOCAL_MODE__ ? 'Browser demo: changes are saved only in this browser using local storage.' : 'Freshstock will calculate expiry and FEFO priority as batches arrive.'}</p><details className="mt-6 rounded-xl border border-line bg-subtle/40 p-4 text-left"><summary className="cursor-pointer text-[10px] font-semibold text-muted">Store settings · sample data and cleanup</summary><div className="mt-3 flex flex-wrap items-center justify-between gap-3"><div><p className="text-[10px] font-semibold text-main">Sample data is optional</p><p className="mt-1 text-[9px] text-muted">Only use it for a practice walkthrough. It will not load automatically.</p></div><button onClick={loadDemoData} disabled={dashboard.products.length > 0} className="control h-9 px-3 text-[10px] font-semibold disabled:opacity-50">Load Sample Demo Data</button></div><div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3"><p className="text-[9px] text-muted">Clear removes products, stock, sales, and audit history. Staff accounts remain.</p><button onClick={clearStoreData} className="rounded-lg border border-red-500/20 px-3 py-2 text-[9px] font-semibold text-red-700 hover:bg-red-500/5 dark:text-red-300">Clear All Store Data</button></div></details></div></section> : <section className="mt-5 grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+        {batches.length === 0 ? <section className="mt-5 panel overflow-hidden p-6 sm:p-9"><div className="mx-auto max-w-3xl text-center"><span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-forest/10 text-forest dark:text-emerald-300"><Boxes size={24} /></span><p className="mt-5 text-[9px] font-bold uppercase tracking-[.18em] text-forest dark:text-emerald-300">Store onboarding</p><h2 className="mt-2 text-xl font-semibold tracking-tight text-main sm:text-2xl">Your inventory starts here</h2><p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-muted">This clean workspace has no sample stock. Add a first shipment and try each step of the inventory workflow yourself.</p><div className="mt-6 grid gap-3 text-left sm:grid-cols-2 xl:grid-cols-5">{[['01','Add stock','Enter a product and its batch details.'],['02','FEFO & AI expiry','See predicted expiry and sell-through risk.'],['03','Storage temperature','Enter the shipment temperature to calculate expiry risk.'],['04','Dynamic markdowns','Apply suggested discounts to at-risk batches.'],['05','History log','Review every stock, sale, and markdown action.']].map(([step,title,description]) => <article key={step} className="rounded-2xl border border-line bg-subtle/45 p-3.5"><span className="text-[9px] font-bold tracking-widest text-forest dark:text-emerald-300">{step}</span><h3 className="mt-2 text-[10px] font-semibold text-main">{title}</h3><p className="mt-1 text-[9px] leading-relaxed text-muted">{description}</p></article>)}</div><div className="mt-6 grid gap-3 sm:grid-cols-2"><button onClick={() => setAddStockOpen(true)} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-2xl bg-forest px-5 py-4 text-xs font-semibold text-white transition hover:bg-forest-dark"><Package size={19} />Add First Batch</button><button onClick={() => setCsvImportOpen(true)} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-2xl border border-line bg-subtle/60 px-5 py-4 text-xs font-semibold text-main transition hover:border-forest/30 hover:bg-subtle"><FileClock size={19} />Import Excel inventory</button></div><p className="mt-5 text-[9px] text-muted">{window.__FRESHSTOCK_LOCAL_MODE__ ? 'Browser demo: changes are saved only in this browser using local storage.' : 'Freshstock will calculate expiry and FEFO priority as batches arrive.'}</p><details className="mt-6 rounded-xl border border-line bg-subtle/40 p-4 text-left"><summary className="cursor-pointer text-[10px] font-semibold text-muted">Store settings · sample data and cleanup</summary><div className="mt-3 flex flex-wrap items-center justify-between gap-3"><div><p className="text-[10px] font-semibold text-main">Sample data is optional</p><p className="mt-1 text-[9px] text-muted">Only use it for a practice walkthrough. It will not load automatically.</p></div><button onClick={loadDemoData} disabled={dashboard.products.length > 0} className="control h-9 px-3 text-[10px] font-semibold disabled:opacity-50">Load Sample Demo Data</button></div><div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3"><p className="text-[9px] text-muted">Clear removes products, stock, sales, and audit history. Staff accounts remain.</p><button onClick={clearStoreData} className="rounded-lg border border-red-500/20 px-3 py-2 text-[9px] font-semibold text-red-700 hover:bg-red-500/5 dark:text-red-300">Clear All Store Data</button></div></details></div></section> : <section className="mt-5 grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
           <div id="inventory" className="panel min-w-0 p-4 sm:p-5 xl:col-span-8">
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2"><h2 className="text-[15px] font-semibold tracking-[-.025em] text-main">FEFO smart inventory</h2><span className="rounded-md bg-forest/10 px-2 py-1 text-[8px] font-bold tracking-[.1em] text-forest dark:text-emerald-300">AI MONITORED</span></div><p className="mt-1 text-[11px] text-muted">First-expired, first-out · sorted by predicted expiry</p></div><button type="button" onClick={exportInventory} disabled={!shown.length} className="inline-flex items-center rounded-lg border border-line px-3 py-2 text-[10px] font-semibold text-muted transition hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50" title={`Download ${shown.length} visible inventory rows as an Excel workbook`}>Export Excel <ArrowUpRight size={12} className="ml-1 inline" /></button></div>
             <div className="mb-4 space-y-3"><div className="flex flex-wrap gap-2"><label className="relative min-w-[190px] flex-1"><Search size={14} className="absolute left-3 top-2.5 text-muted" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search product or SKU" className="control h-9 w-full pl-9 pr-3 text-[11px]" /></label><select aria-label="Filter by category" value={category} onChange={(event) => setCategory(event.target.value)} className="control h-9 min-w-[140px] px-3 text-[11px]">{categories.map((item) => <option key={item}>{item}</option>)}</select><button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)} className={`control inline-flex h-9 items-center gap-2 px-3 text-[11px] transition ${activeFilterCount ? 'border-forest/30 bg-forest/5 text-forest dark:text-emerald-300' : 'text-muted'}`}><Settings2 size={13} />Filters{activeFilterCount > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-forest px-1 text-[9px] font-bold text-white">{activeFilterCount}</span>}</button></div>

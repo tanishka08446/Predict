@@ -14,7 +14,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.parsers import FormParser, MultiPartParser, JSONParser
 from rest_framework.response import Response
 
-from .models import ActivityLog, Batch, Product, SalesLog, StaffUser, TemperatureSimulation
+from .models import ActivityLog, Batch, Product, SalesLog, StaffUser
 from .serializers import BatchSerializer, ProductSerializer, SalesLogSerializer
 from .ai_engine import MODEL_NAMES, calculate_waste_risk, predict_effective_expiry
 
@@ -58,14 +58,10 @@ def _dashboard():
                 "spoilage_probability": risk["spoilage_probability"], "model_confidence": risk["model_confidence"],
                 "explanation": risk["explanation"]}})
     rows.sort(key=lambda r: (r["predicted_expiry"], r["printed_expiry"], r["id"]))
-    state = TemperatureSimulation.objects.filter(pk=1).first()
-    sim = {"active": state.active, "zone": state.zone, "temp_offset": state.temp_offset,
-        "target_temp": state.target_temp, "updated_at": state.updated_at.isoformat() if state.updated_at else None} if state else {
-        "active": False, "zone": "ALL", "temp_offset": 0.0, "target_temp": None, "updated_at": None}
     return {"kpis": {"total_inventory_value": round(inventory_value, 2), "at_risk_stock_value": round(risk_value, 2),
         "predicted_waste_reduction_savings": round(savings, 2), "estimated_waste_units": waste_units,
         "product_count": len(products), "batch_count": len(rows)}, "batches": rows,
-        "products": ProductSerializer(products, many=True).data, "temperature_simulation": sim,
+        "products": ProductSerializer(products, many=True).data,
         "ai_telemetry": {"status":"online", "models":MODEL_NAMES, "forecast_model":"GradientBoostingRegressor",
             "thermal_model":"Arrhenius-inspired Q10 degradation", "vision_model":"Gemini/OpenAI multimodal with OCR fallback"}}
 
@@ -138,40 +134,12 @@ def batches(request):
         qty = int(data["quantity"]); temp = float(data.get("current_temp", product.optimal_temp))
         if qty <= 0 or received > date.today(): return Response({"detail": "Quantity must be positive and received_date cannot be in the future."}, status=422)
         obj = Batch(product=product, quantity=qty, received_date=received, printed_expiry=expiry,
-            predicted_expiry=expiry, current_temp=temp, baseline_temp=temp, status="healthy")
+            predicted_expiry=expiry, current_temp=temp, status="healthy")
         risk = _recalc(obj, product); obj.save()
         _log("STOCK_ADDED", product, obj, qty, qty, qty * product.base_price, "New shipment received", request)
         return Response(BatchSerializer(obj).data, status=201)
     except Product.DoesNotExist: return Response({"detail": "Product not found"}, status=404)
     except (KeyError, ValueError, TypeError) as exc: return Response({"detail": str(exc)}, status=422)
-
-@api_view(["POST"])
-def simulate_temp(request):
-    zone = request.data.get("zone", "ALL"); offset = float(request.data.get("temp_offset", 0)); target = request.data.get("target_temp")
-    cats = {"DAIRY": ["dairy"], "PRODUCE": ["produce"], "DAIRY_PRODUCE": ["dairy", "produce"], "MEAT": ["meat", "seafood"], "PHARMA": ["pharmacy"]}
-    selected = list(Batch.objects.select_related("product").all())
-    if zone not in cats and zone != "ALL": return Response({"detail": "Unknown storage zone"}, status=400)
-    if zone != "ALL": selected = [b for b in selected if b.product.category.lower().strip() in cats[zone]]
-    for b in selected:
-        b.current_temp = float(target) if target is not None else b.product.optimal_temp + offset
-        if b.current_temp > b.product.optimal_temp + 1:
-            _log("TEMP_ALERT_LOGGED", b.product, b, details=f"Storage at {b.current_temp:.1f}°C; target is {b.product.optimal_temp:.1f}°C", request=request)
-        _recalc(b, b.product); b.save(update_fields=["current_temp", "predicted_expiry", "status"])
-    state, _ = TemperatureSimulation.objects.get_or_create(pk=1)
-    state.zone, state.temp_offset, state.target_temp, state.active, state.updated_at = zone, offset, target, True, timezone.now(); state.save()
-    result = _dashboard(); result["simulation_result"] = {"zone": zone, "temp_offset": offset, "target_temp": target, "affected_batches": len(selected)}
-    return Response(result)
-
-@api_view(["POST"])
-def reset_simulation(request):
-    affected = 0
-    for b in Batch.objects.select_related("product").all():
-        if b.baseline_temp is not None: b.current_temp = b.baseline_temp
-        _recalc(b, b.product); b.save(update_fields=["current_temp", "predicted_expiry", "status"]); affected += 1
-    state, _ = TemperatureSimulation.objects.get_or_create(pk=1)
-    state.zone, state.temp_offset, state.target_temp, state.active, state.updated_at = "ALL", 0, None, False, timezone.now(); state.save()
-    result = _dashboard(); result["simulation_result"] = {"zone": "ALL", "reset": True, "affected_batches": affected}
-    return Response(result)
 
 @api_view(["POST"])
 def apply_markdown(request):
@@ -231,7 +199,7 @@ def import_inventory_csv(request):
                 p=Product.objects.filter(sku=sku).first()
                 if not p: p=Product.objects.create(sku=sku,name=name,category=data.get("category") or "Uncategorized",base_price=float(data["base_price"]),optimal_temp=float(data.get("optimal_temp") or 4))
                 expiry=date.fromisoformat(data["printed_expiry"]); received=date.fromisoformat(data.get("received_date") or date.today().isoformat()); qty=int(data["quantity"]); temp=float(data.get("current_temp") or p.optimal_temp)
-                b=Batch.objects.create(product=p,quantity=qty,received_date=received,printed_expiry=expiry,predicted_expiry=expiry,current_temp=temp,baseline_temp=temp,status="healthy")
+                b=Batch.objects.create(product=p,quantity=qty,received_date=received,printed_expiry=expiry,predicted_expiry=expiry,current_temp=temp,status="healthy")
                 _recalc(b,p); b.save(update_fields=["predicted_expiry","status"]); _log("STOCK_ADDED",p,b,qty,qty,qty*p.base_price,"Imported from inventory CSV",request); created+=1
         return Response({"created_batches":created,"dashboard":_dashboard()})
     except (UnicodeDecodeError, csv.Error, KeyError, ValueError, TypeError) as exc: return Response({"detail":str(exc)},status=422)
@@ -239,7 +207,7 @@ def import_inventory_csv(request):
 @api_view(["POST"])
 def clear_store(request):
     if request.data.get("confirm") != "CLEAR ALL DATA": return Response({"detail":"Type \"CLEAR ALL DATA\" to confirm."},status=422)
-    ActivityLog.objects.all().delete(); SalesLog.objects.all().delete(); Batch.objects.all().delete(); Product.objects.all().delete(); TemperatureSimulation.objects.all().delete()
+    ActivityLog.objects.all().delete(); SalesLog.objects.all().delete(); Batch.objects.all().delete(); Product.objects.all().delete()
     return Response(_dashboard())
 
 @api_view(["POST"])

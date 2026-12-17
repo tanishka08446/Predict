@@ -65,7 +65,6 @@ Open the HTTPS URL on a phone and use the browser’s **Add to Home Screen** opt
 - `POST /api/batches/{id}/markdown`, `POST /api/batches/{id}/dispose`
 - `GET /api/history`, `GET /api/history/export` — staff audit timeline and CSV reconciliation export
 - `POST /api/store/demo`, `POST /api/store/clear` — explicit sample data and confirmed store cleanup actions
-- `POST /api/simulate-temp`, `POST /api/reset-simulation`
 - `POST /api/trigger-alerts` — generate local printable tags and simulated notifications
 - `POST /api/scan-label` — scan an uploaded product label
 
@@ -73,9 +72,9 @@ Inventory data is shared by signed-in store teammates; `/api/health` remains pub
 
 ## Data and prediction
 
-`Product`, `Batch`, `SalesLog`, `ActivityLog`, `TemperatureSimulation`, and `StaffUser` live in `backend/inventory/models.py` and are available in Django Admin at `/admin/`. The optional sample loader is `cd backend && python manage.py seed_demo`; it only loads into an empty store unless `--force` is specified. Startup never seeds inventory. `DB_ENGINE` supports `sqlite`, `postgresql`, and `mysql`; configure `DB_*` values in `.env` for a server database.
+`Product`, `Batch`, `SalesLog`, `ActivityLog`, and `StaffUser` live in `backend/inventory/models.py` and are available in Django Admin at `/admin/`. The optional sample loader is `cd backend && python manage.py seed_demo`; it only loads into an empty store unless `--force` is specified. Startup never seeds inventory. `DB_ENGINE` supports `sqlite`, `postgresql`, and `mysql`; configure `DB_*` values in `.env` for a server database.
 
-Expiry estimates use the temperature-adjusted shelf-life engine and daily sales history. Dashboard requests include current model forecasts; the browser polls the dashboard every 30 seconds and refreshes right after a sale or inventory change.
+Expiry estimates use the recorded temperature on each batch with the temperature-adjusted shelf-life engine and daily sales history. Dashboard requests include current model forecasts; the browser polls the dashboard every 30 seconds and refreshes right after a sale or inventory change.
 
 ## AI & Machine Learning architecture
 

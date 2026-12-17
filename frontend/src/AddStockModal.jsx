@@ -48,15 +48,17 @@ export default function AddStockModal({ products, onClose, onCreated }) {
       if (!response.ok) throw new Error(result.detail || 'Could not scan this label.')
 
       if (result.quantity != null) setQuantity(String(result.quantity))
-      if (result.expiry_date) setExpiry(String(result.expiry_date).slice(0, 10))
+      if (result.expiry_date || result.printed_expiry) setExpiry(String(result.printed_expiry || result.expiry_date).slice(0, 10))
       if (result.batch_number) setScannedBatch(result.batch_number)
+      if (result.recommended_storage_temp != null) setTemperature(String(result.recommended_storage_temp))
       if (result.product_name) {
         const normalizedName = result.product_name.toLowerCase().trim()
         const match = productOptions.find((product) => product.name.toLowerCase() === normalizedName)
           || productOptions.find((product) => normalizedName.includes(product.name.toLowerCase()) || product.name.toLowerCase().includes(normalizedName))
         if (match) chooseProduct(String(match.id))
-        else { setNewProduct(true); setProductId(''); setProductName(result.product_name); setError(`Scanned “${result.product_name}”. Add its SKU and unit price to create this product.`) }
+        else { setNewProduct(true); setProductId(''); setProductName(result.product_name); if (result.sku) setSku(result.sku); setError(`Scanned “${result.product_name}”. Confirm its product details and unit price.`) }
       }
+      if (result.sku && !result.product_name) setSku(result.sku)
       if (!result.quantity && !result.expiry_date && !result.product_name) {
         setError('No usable product, quantity, or expiry was found. You can fill the form manually.')
       }

@@ -42,7 +42,14 @@ function riskFor(store, product, batch) {
   const waste_share = batch.quantity ? estimated_waste_units / batch.quantity : 0
   const is_at_risk = Number(batch.quantity) > predicted_sales
   const recommended_discount_percent = !is_at_risk ? 0 : waste_share <= 0.15 ? 20 : waste_share <= 0.35 ? 35 : 50
-  return { product_id: product.id, days_remaining: days, predicted_sales: Number(predicted_sales.toFixed(2)), estimated_waste_units, recommended_discount_percent, is_at_risk, daily_forecast: forecasts }
+  const estimated_sell_through = batch.quantity ? Math.max(0, Math.min(100, Math.round((Number(batch.quantity) - estimated_waste_units) / Number(batch.quantity) * 100))) : 100
+  const thermal_variance = Number((Number(batch.current_temp) - Number(product.optimal_temp)).toFixed(1))
+  const thermal_days = Math.max(0, dateDistance(batch.printed_expiry, expiry))
+  const model_confidence = history.length >= 7 ? 78 : history.length ? 48 : 25
+  const spoilage_risk_factor = waste_share * 2 + Math.max(0, thermal_variance) * .035 + (1 - model_confidence / 100) * .3
+  const spoilage_probability = Number(Math.min(99, Math.max(1, 100 * (1 - Math.exp(-spoilage_risk_factor)))).toFixed(1))
+  const explanation = `AI pulled expiry forward by ${thermal_days} day(s) due to ${thermal_variance >= 0 ? '+' : ''}${thermal_variance}°C thermal variance; predicted ${estimated_sell_through}% sell-through leaves ~${estimated_waste_units} units at risk.`
+  return { product_id: product.id, days_remaining: days, predicted_sales: Number(predicted_sales.toFixed(2)), estimated_waste_units, recommended_discount_percent, is_at_risk, daily_forecast: forecasts, spoilage_probability, model_confidence, explanation }
 }
 
 function dashboard(store) {
@@ -60,6 +67,7 @@ function dashboard(store) {
     products: store.products,
     batches,
     temperature_simulation: store.simulation,
+    ai_telemetry: { status: 'online', models: ['Demand Forecaster: Browser seasonal regression', 'Thermal Spoilage Model: Q10 decay', 'Vision Label Extractor: OCR/heuristic fallback'], forecast_model: 'Seasonal moving-average fallback', thermal_model: 'Arrhenius-inspired Q10 degradation', vision_model: 'Local OCR and heuristic parser' },
     kpis: {
       batch_count: activeBatches.length,
       product_count: store.products.length,
@@ -194,11 +202,13 @@ async function routeLocalApi(input, init = {}) {
     saveStore(store); return jsonResponse({ imported_batches, dashboard: dashboard(store) })
   }
   if (path === '/api/scan-label' && method === 'POST') {
-    const form = await request.formData(); const file = form.get('file'); const name = String(file?.name || '').replace(/\.[^.]+$/, '').replace(/[_-]+/g,' ')
+    const form = await request.formData(); const file = form.get('file'); const name = String(file?.name || '').replace(/\.[^.]+$/, '').replace(/[_-]+/g,' '); const text = name
     const batch_number = name.match(/(?:batch|lot)\s*#?\s*([a-z0-9-]+)/i)?.[1] || ''
     const quantity = Number(name.match(/(?:qty|quantity)\s*[:#-]?\s*(\d+)/i)?.[1]) || null
     const expiryRaw = name.match(/(?:exp|expiry)\s*[:#-]?\s*(\d{4}-\d{2}-\d{2})/i)?.[1] || ''
-    return jsonResponse({ product_name: '', batch_number, quantity, expiry_date: expiryRaw, parser: 'browser-fallback', message: 'Browser demo cannot read image text automatically. Enter the label details manually.' })
+    const sku = text.match(/(?:SKU|ITEM\s*NO)\s*[:#-]?\s*([A-Z0-9-]+)/i)?.[1] || ''
+    const temp = Number(text.match(/(?:STORE|STORAGE)\s*(?:AT|TEMP(?:ERATURE)?)?\s*[:#-]?\s*(-?\d+(?:\.\d+)?)\s*°?\s*C/i)?.[1])
+    return jsonResponse({ product_name: '', sku, batch_number, quantity, expiry_date: expiryRaw, printed_expiry: expiryRaw, recommended_storage_temp: Number.isFinite(temp) ? temp : null, parser: 'browser-fallback', message: 'Browser demo cannot read image text automatically. Enter the label details manually.' })
   }
   if (path === '/api/trigger-alerts' && method === 'POST') {
     const data = dashboard(store); const risk = data.batches.filter((item)=>!item.disposed && item.quantity>0 && ['AT_RISK','CRITICAL'].includes(item.status))

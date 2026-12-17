@@ -34,6 +34,7 @@ jobs:
         working-directory: frontend
         env:
           GITHUB_ACTIONS: 'true'
+          VITE_API_URL: https://blizzard-alkaline-thaw.ngrok-free.dev
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
       - name: Upload Pages artifact

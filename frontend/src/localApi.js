@@ -224,7 +224,9 @@ export function installLocalApi() {
   const originalFetch = window.fetch.bind(window)
   const isPages = location.hostname.endsWith('.github.io')
   const remoteApi = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '')
-  window.__FRESHSTOCK_LOCAL_MODE__ = isPages
+  // GitHub Pages uses browser storage only when no remote Django API was
+  // configured at build time. A configured API takes precedence on Pages.
+  window.__FRESHSTOCK_LOCAL_MODE__ = isPages && !remoteApi
   window.__FRESHSTOCK_API_INSTALLED__ = true
   window.fetch = async (input, init) => {
     const requestUrl = input instanceof Request ? input.url : String(input)
@@ -234,8 +236,10 @@ export function installLocalApi() {
     if (remoteApi && !url.origin.includes(location.host)) return originalFetch(input, init)
     if (remoteApi) {
       const target = new URL(`${url.pathname}${url.search}`.replace(/^\/Predict\//, '/'), remoteApi)
+      const apiInit = { ...init, headers: new Headers(init?.headers || (input instanceof Request ? input.headers : undefined)) }
+      apiInit.headers.set('ngrok-skip-browser-warning', 'true')
       try {
-        const response = await originalFetch(target, init)
+        const response = await originalFetch(target, apiInit)
         if (response.status < 500 && response.status !== 404) return response
       } catch { /* A configured but unreachable API falls back to this browser's store. */ }
       window.__FRESHSTOCK_LOCAL_MODE__ = true

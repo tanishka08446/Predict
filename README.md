@@ -6,7 +6,7 @@ Freshstock is a deployable, mobile-friendly inventory and expiry workspace. Djan
 
 **[Open Freshstock AI on GitHub Pages](https://tanishka08446.github.io/Predict/)**
 
-The live demo opens with a clean, empty store—no sample products or batches. Add your own product and stock, or choose **Import uploaded 1,000-row dataset** in the inventory import window to load the supplied mall-products workbook. The GitHub Pages version runs entirely in your browser and stores changes in that browser's local storage; data is not shared with other visitors or devices and may be removed if browser storage is cleared. Label images can be uploaded, but the static browser demo asks you to enter any text it cannot read manually.
+The live demo opens with a clean, empty store—no sample products or batches. With no API URL configured, it runs in browser-local mode: data stays in that browser and is not shared with other devices. To connect multiple browsers to the same live inventory, deploy the Django backend with a persistent PostgreSQL database, then set the GitHub repository variable `VITE_API_URL` to the backend's HTTPS origin (for example, `https://freshstock-api.example.com`). The deployment workflow will then build the Pages frontend to use the shared API. Once a shared API is configured, an offline API is shown as unavailable rather than silently switching to a separate local store.
 
 GitHub Pages automatically rebuilds and publishes the frontend when changes are pushed to `main`. The Django backend instructions below are for running a private, shared store deployment.
 
@@ -37,7 +37,11 @@ Open `http://localhost:5173`. Choose **Create account** and use the local develo
 
 Add a product and its first batch from **Scan / Add First Batch**, or import a CSV from the onboarding card. For an optional practice catalog, use **Store settings → Load Sample Demo Data** in an empty store. Clear this store only from the explicit **Clear All Store Data** action; it asks for the exact confirmation phrase and keeps staff accounts.
 
-Signed-in teammates share the single **Store #04 — Main Hub** inventory. Sign-in uses an HTTP-only session cookie. Dashboard data refreshes every 30 seconds; recording a sale allocates units to the earliest-expiring batches, records the sale history, and refreshes the AI forecasts immediately.
+Signed-in teammates share the single **Store #04 — Main Hub** inventory. The API issues signed, expiring bearer credentials so GitHub Pages can securely call a separately hosted API without relying on cross-site session cookies. Dashboard data refreshes every 30 seconds; recording a sale allocates units to the earliest-expiring batches, records the sale history, and refreshes the AI forecasts immediately.
+
+### Connect the GitHub Pages site to a shared store
+
+GitHub Pages only hosts the frontend; it cannot run Django or provide a shared database. Deploy `/backend` to an HTTPS Python web host and attach a persistent PostgreSQL database. Configure the backend environment with `APP_ENV=production`, `ALLOWED_HOSTS=<api-hostname>`, `CORS_ORIGINS=https://tanishka08446.github.io`, `DATABASE_URL=<postgres-connection-url>`, a random `AUTH_SECRET`, and a private `AUTH_INVITE_CODE`. Start it with `python manage.py migrate && gunicorn freshstock_backend.wsgi:application --bind 0.0.0.0:$PORT`. Then add the repository variable **Settings → Secrets and variables → Actions → Variables** → `VITE_API_URL` with the HTTPS API origin and push to `main` (or run the Pages workflow). New sign-ins and stock changes from both browsers will then use the same database. Existing browser-local inventories remain separate and must be imported into the shared workspace once; they are not automatically merged. Keep the backend and database credentials private.
 
 ## Deploy on a server with Docker Compose
 
@@ -72,7 +76,7 @@ Inventory data is shared by signed-in store teammates; `/api/health` remains pub
 
 ## Data and prediction
 
-`Product`, `Batch`, `SalesLog`, `ActivityLog`, and `StaffUser` live in `backend/inventory/models.py` and are available in Django Admin at `/admin/`. The optional sample loader is `cd backend && python manage.py seed_demo`; it only loads into an empty store unless `--force` is specified. Startup never seeds inventory. `DB_ENGINE` supports `sqlite`, `postgresql`, and `mysql`; configure `DB_*` values in `.env` for a server database.
+`Product`, `Batch`, `SalesLog`, `ActivityLog`, and `StaffUser` live in `backend/inventory/models.py` and are available in Django Admin at `/admin/`. The optional sample loader is `cd backend && python manage.py seed_demo`; it only loads into an empty store unless `--force` is specified. Startup never seeds inventory. `DATABASE_URL` may be used for a hosted database; it takes precedence over `DB_ENGINE`. Otherwise, `DB_ENGINE` supports `sqlite`, `postgresql`, and `mysql` with `DB_*` values in `.env`.
 
 Expiry estimates use the recorded temperature on each batch with the temperature-adjusted shelf-life engine and daily sales history. Dashboard requests include current model forecasts; the browser polls the dashboard every 30 seconds and refreshes right after a sale or inventory change.
 
@@ -83,6 +87,7 @@ The import window includes all 1,000 rows from `Freshstock_1000_Mall_Products_Da
 ## AI & Machine Learning architecture
 
 - **Django + DRF** provide the API and ORM; the built-in **Django Admin** at `/admin/` supports staff data inspection and administration. SQLite is the default, with PostgreSQL/MySQL options in `DB_ENGINE` and `DB_*`.
+- **Cross-device authentication:** API sign-in returns a signed bearer token that expires after 30 days. The frontend stores it locally and includes it on requests to the configured API. Staff accounts all work against the same store database. Deactivating an account immediately blocks its tokens.
 - **Demand forecaster (`backend/inventory/ai_engine.py`)** fits a scikit-learn `GradientBoostingRegressor` on dated SalesLog observations with weekday, trend, and 7-day moving-average features. A transparent price-elasticity adjustment estimates markdown uplift; short histories fall back to observed velocity. Forecasts feed sell-through, waste units, risk status, and recommended discounts.
 - **Thermal spoilage model** uses an Arrhenius-inspired Q10 thermal-dose heuristic (degradation doubles per 10°C above target) to estimate effective expiry. It is not yet calibrated by product type from observed spoilage data. Waste-risk output includes probability, confidence, and a per-batch explanation shown by hovering over a FEFO row.
 - **Vision label extractor** powers `POST /api/scan-label`. Set `AI_API_KEY` and `AI_PROVIDER=openai` or `gemini` for multimodal extraction; without a key, Tesseract OCR and a heuristic parser provide the fallback. The local parser recognizes numeric and month-name expiry dates, including `DD-Mon-YYYY`. The response includes product name, SKU, batch, quantity, printed expiry, and recommended storage temperature.

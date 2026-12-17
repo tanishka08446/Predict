@@ -34,7 +34,9 @@ jobs:
         working-directory: frontend
         env:
           GITHUB_ACTIONS: 'true'
-          VITE_API_URL: https://blizzard-alkaline-thaw.ngrok-free.dev
+          # Set this repository variable to the public Django API URL to enable
+          # shared, cross-device inventory. Leave it blank for browser-local demo mode.
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
       - name: Upload Pages artifact

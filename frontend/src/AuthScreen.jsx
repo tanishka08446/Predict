@@ -24,6 +24,7 @@ export default function AuthScreen({ onAuthenticated }) {
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.detail || 'Could not sign in. Try again.')
+      if (result.access_token) localStorage.setItem('freshstock-access-token', result.access_token)
       onAuthenticated(result.user)
     } catch (cause) {
       setError(cause.message || 'The service is unavailable. Check the connection and try again.')
@@ -45,7 +46,7 @@ export default function AuthScreen({ onAuthenticated }) {
       <div className="relative my-auto max-w-xl py-14"><p className="mb-5 inline-flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[.14em] text-emerald-200"><Sparkles size={13} />Smarter stock, less waste</p><h1 className="max-w-lg text-5xl font-semibold leading-[1.08] tracking-[-.055em] xl:text-6xl">Know what to sell before it expires.</h1><p className="mt-6 max-w-lg text-sm leading-7 text-slate-300">Track every batch, predict sell-through, and keep cold storage in range with one clear view of your store.</p>
         <div className="mt-12 grid grid-cols-2 gap-3"><div className="rounded-2xl border border-white/10 bg-white/[.055] p-4 backdrop-blur"><span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-400/10 text-emerald-300"><Boxes size={17} /></span><p className="mt-4 text-xs font-semibold">FEFO inventory</p><p className="mt-1 text-[10px] text-slate-400">Prioritize stock by AI expiry</p></div><div className="rounded-2xl border border-white/10 bg-white/[.055] p-4 backdrop-blur"><span className="grid h-9 w-9 place-items-center rounded-xl bg-sky-400/10 text-sky-300"><Thermometer size={17} /></span><p className="mt-4 text-xs font-semibold">Live cold chain</p><p className="mt-1 text-[10px] text-slate-400">Recalculate risk as temps change</p></div></div>
       </div>
-      <div className="relative flex items-center gap-2 text-[10px] text-slate-400"><ShieldCheck size={14} className="text-emerald-300" />Protected team access · encrypted session cookies</div>
+      <div className="relative flex items-center gap-2 text-[10px] text-slate-400"><ShieldCheck size={14} className="text-emerald-300" />Protected team access · signed expiring credentials</div>
     </section>
 
     <section className="flex min-h-screen flex-col px-5 py-6 sm:px-8 lg:px-12 xl:px-20">
@@ -63,7 +64,7 @@ export default function AuthScreen({ onAuthenticated }) {
           {error && <div role="alert" className="rounded-xl border border-red-500/20 bg-red-500/5 px-3.5 py-3 text-[11px] leading-relaxed text-red-700 dark:text-red-300">{error}</div>}
           <button type="submit" disabled={busy} className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-forest text-xs font-semibold text-white shadow-lg shadow-forest/15 transition hover:bg-forest-dark disabled:cursor-wait disabled:opacity-70">{busy ? <><LoaderCircle size={15} className="animate-spin" />{mode === 'login' ? 'Signing in…' : 'Creating account…'}</> : <>{mode === 'login' ? 'Sign in to workspace' : 'Create account'}<ArrowRight size={15} /></>}</button>
         </form>
-        <div className="mt-6 flex items-start gap-2 rounded-xl border border-line bg-subtle/70 p-3.5 text-[10px] leading-relaxed text-muted"><CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-300" /><p>This workspace is shared by your signed-in store team. Your session is private to this browser.</p></div>
+        <div className="mt-6 flex items-start gap-2 rounded-xl border border-line bg-subtle/70 p-3.5 text-[10px] leading-relaxed text-muted"><CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-300" /><p>When connected to the shared store server, signed-in teammates see the same inventory from their devices.</p></div>
       </div>
       <p className="text-center text-[9px] text-muted">Freshstock AI · Inventory &amp; Expiry Intelligence</p>
     </section>

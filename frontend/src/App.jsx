@@ -445,6 +445,7 @@ export default function App() {
 
   const signOut = async () => {
     try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }) } catch { /* Clear the local view even while offline. */ }
+    localStorage.removeItem('freshstock-access-token')
     setUser(null)
   }
 

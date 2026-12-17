@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from .models import ActivityLog, Batch, Product, SalesLog, StaffUser
 from .serializers import BatchSerializer, ProductSerializer, SalesLogSerializer
 from .ai_engine import MODEL_NAMES, calculate_waste_risk, predict_effective_expiry
+from .authentication import issue_access_token
 
 def _sales(product_id):
     return list(SalesLog.objects.filter(product_id=product_id).order_by("date"))
@@ -67,7 +68,7 @@ def _dashboard():
             "thermal_model":"Arrhenius-inspired Q10 degradation", "vision_model":"Gemini/OpenAI multimodal with OCR fallback"}}
 
 def _log(action, product, batch=None, delta=0, units=0, impact=0, details="", request=None):
-    user = StaffUser.objects.filter(pk=request.session.get("staff_id")).first() if request else None
+    user = request.user if request and isinstance(request.user, StaffUser) else (StaffUser.objects.filter(pk=request.session.get("staff_id")).first() if request else None)
     ActivityLog.objects.create(user_id=user.id if user else None, staff_name=user.full_name if user else "Store staff", action_type=action, product_id=product.id,
         product_name=product.name, sku=product.sku, batch_id=batch.id if batch else None,
         quantity_delta=delta, units_affected=units, financial_impact=round(impact, 2), details=details)
@@ -86,28 +87,27 @@ def auth_register(request):
     if not name or not email or len(password)<10: return Response({"detail":"Name, email, and a password of at least 10 characters are required."},status=422)
     if invite and request.data.get("invite_code") != invite: return Response({"detail":"A valid store invite code is required."},status=403)
     if StaffUser.objects.filter(email=email).exists(): return Response({"detail":"An account with this email already exists."},status=409)
-    user=StaffUser.objects.create(email=email,full_name=name,password_hash=make_password(password)); request.session["staff_id"]=user.id
-    return Response({"user":_public_user(user)},status=201)
+    user=StaffUser.objects.create(email=email,full_name=name,password_hash=make_password(password))
+    return Response({"user":_public_user(user), "access_token":issue_access_token(user)},status=201)
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def auth_login(request):
     user=StaffUser.objects.filter(email=str(request.data.get("email", "")).strip().lower(),is_active=True).first()
     if not user or not check_password(str(request.data.get("password", "")),user.password_hash): return Response({"detail":"Email or password is incorrect."},status=401)
-    request.session["staff_id"]=user.id
-    return Response({"user":_public_user(user)})
+    return Response({"user":_public_user(user), "access_token":issue_access_token(user)})
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def auth_me(request):
-    user=StaffUser.objects.filter(pk=request.session.get("staff_id"),is_active=True).first()
-    if not user: return Response({"detail":"Sign in to access this workspace."},status=401)
-    return Response({"user":_public_user(user)})
+    if isinstance(request.user, StaffUser) and request.user.is_active:
+        return Response({"user":_public_user(request.user)})
+    return Response({"detail":"Sign in to access this workspace."},status=401)
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def auth_logout(request):
-    request.session.flush(); return Response({"ok":True})
+    return Response({"ok":True})
 
 @api_view(["GET"])
 def dashboard(request): return Response(_dashboard())

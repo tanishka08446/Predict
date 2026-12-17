@@ -54,4 +54,6 @@ class StaffUser(models.Model):
     password_hash = models.CharField(max_length=256)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    @property
+    def is_authenticated(self): return True
     class Meta: db_table = "users"

@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
 
 from dotenv import load_dotenv
 from corsheaders.defaults import default_headers
@@ -27,8 +28,30 @@ WSGI_APPLICATION = "freshstock_backend.wsgi.application"
 ASGI_APPLICATION = "freshstock_backend.asgi.application"
 APPEND_SLASH = False
 
+database_url = os.getenv("DATABASE_URL", "").strip()
 db_engine = os.getenv("DB_ENGINE", "sqlite").lower()
-if db_engine in ("postgres", "postgresql"):
+if database_url:
+    parsed_database_url = urlparse(database_url)
+    scheme = parsed_database_url.scheme.lower().replace("+psycopg", "")
+    query = parse_qs(parsed_database_url.query)
+    if scheme in ("postgres", "postgresql"):
+        database = {"ENGINE": "django.db.backends.postgresql"}
+        if not DEBUG and "sslmode" not in query:
+            query["sslmode"] = ["require"]
+        if query:
+            database["OPTIONS"] = {key: values[-1] for key, values in query.items()}
+    elif scheme in ("mysql", "mariadb"):
+        database = {"ENGINE": "django.db.backends.mysql", "OPTIONS": {"charset": "utf8mb4"}}
+        if query:
+            database["OPTIONS"].update({key: values[-1] for key, values in query.items()})
+    else:
+        raise ValueError("DATABASE_URL must use PostgreSQL or MySQL.")
+    database.update({"NAME": unquote(parsed_database_url.path.lstrip("/")),
+        "USER": unquote(parsed_database_url.username or ""), "PASSWORD": unquote(parsed_database_url.password or ""),
+        "HOST": parsed_database_url.hostname or "", "PORT": str(parsed_database_url.port or (5432 if scheme in ("postgres", "postgresql") else 3306)),
+        "CONN_MAX_AGE": 60})
+    DATABASES = {"default": database}
+elif db_engine in ("postgres", "postgresql"):
     DATABASES = {"default": {"ENGINE": "django.db.backends.postgresql", "NAME": os.getenv("DB_NAME", "freshstock"),
         "USER": os.getenv("DB_USER", "freshstock"), "PASSWORD": os.getenv("DB_PASSWORD", ""),
         "HOST": os.getenv("DB_HOST", "localhost"), "PORT": os.getenv("DB_PORT", "5432"), "CONN_MAX_AGE": 60}}
@@ -42,9 +65,10 @@ else:
 
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173,https://tanishka08446.github.io").split(",") if origin.strip()]
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOW_HEADERS = [*default_headers, "ngrok-skip-browser-warning"]
+CORS_ALLOW_HEADERS = list(default_headers)
 CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
-REST_FRAMEWORK = {"DEFAULT_PERMISSION_CLASSES": ["inventory.permissions.HasStoreSession"],
+REST_FRAMEWORK = {"DEFAULT_AUTHENTICATION_CLASSES": ["inventory.authentication.StaffBearerAuthentication"],
+                  "DEFAULT_PERMISSION_CLASSES": ["inventory.permissions.HasStoreSession"],
                   "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"]}
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = os.getenv("TIME_ZONE", "UTC")

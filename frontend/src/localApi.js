@@ -241,15 +241,38 @@ export function installLocalApi() {
     if (remoteApi) {
       const target = new URL(`${url.pathname}${url.search}`.replace(/^\/Predict\//, '/'), remoteApi)
       const apiInit = { ...init, headers: new Headers(init?.headers || (input instanceof Request ? input.headers : undefined)) }
-      apiInit.headers.set('ngrok-skip-browser-warning', 'true')
+      const token = localStorage.getItem('freshstock-access-token')
+      if (token) apiInit.headers.set('Authorization', `Bearer ${token}`)
       try {
+        // Once a shared API is configured, never silently switch to per-browser
+        // storage: that would make separate devices appear connected when they are not.
         const response = await originalFetch(target, apiInit)
-        if (response.status < 500 && response.status !== 404) return response
-      } catch { /* A configured but unreachable API falls back to this browser's store. */ }
-      window.__FRESHSTOCK_LOCAL_MODE__ = true
-      window.dispatchEvent(new CustomEvent('freshstock-data-mode', { detail: 'local' }))
-      return routeLocalApi(input, init)
+        if (url.pathname === '/api/auth/me' && response.status === 401) localStorage.removeItem('freshstock-access-token')
+        if ((url.pathname === '/api/auth/login' || url.pathname === '/api/auth/register') && response.ok) {
+          const body = await response.clone().json().catch(() => ({}))
+          if (body.access_token) localStorage.setItem('freshstock-access-token', body.access_token)
+        }
+        if (url.pathname === '/api/auth/logout' && response.ok) localStorage.removeItem('freshstock-access-token')
+        return response
+      } catch {
+        return new Response(JSON.stringify({ detail: 'The shared inventory server is unavailable. Check your connection and try again.' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
     }
-    return originalFetch(input, init).catch(() => routeLocalApi(input, init))
+    const apiInit = { ...init, headers: new Headers(init?.headers || (input instanceof Request ? input.headers : undefined)) }
+    const token = localStorage.getItem('freshstock-access-token')
+    if (token) apiInit.headers.set('Authorization', `Bearer ${token}`)
+    try {
+      const response = await originalFetch(input, apiInit)
+      if (url.pathname === '/api/auth/me' && response.status === 401) localStorage.removeItem('freshstock-access-token')
+      if ((url.pathname === '/api/auth/login' || url.pathname === '/api/auth/register') && response.ok) {
+        const body = await response.clone().json().catch(() => ({}))
+        if (body.access_token) localStorage.setItem('freshstock-access-token', body.access_token)
+      }
+      if (url.pathname === '/api/auth/logout' && response.ok) localStorage.removeItem('freshstock-access-token')
+      return response
+    } catch { return routeLocalApi(input, init) }
   }
 }

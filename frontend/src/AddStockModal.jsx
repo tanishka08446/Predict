@@ -9,6 +9,7 @@ export default function AddStockModal({ products, onClose, onCreated }) {
   const fileInput = useRef(null)
   const [productOptions, setProductOptions] = useState(products)
   const [productId, setProductId] = useState(products[0]?.id ? String(products[0].id) : '')
+  const [productSearch, setProductSearch] = useState(products[0]?.name || '')
   const [quantity, setQuantity] = useState('')
   const [expiry, setExpiry] = useState('')
   const [temperature, setTemperature] = useState(products[0]?.optimal_temp ?? '')
@@ -29,7 +30,14 @@ export default function AddStockModal({ products, onClose, onCreated }) {
     setNewProduct(false)
     setProductId(value)
     const product = productOptions.find((item) => String(item.id) === value)
-    if (product) setTemperature(product.optimal_temp)
+    if (product) { setTemperature(product.optimal_temp); setProductSearch(product.name) }
+  }
+
+  const startNewProduct = () => {
+    setNewProduct(true)
+    setProductId('')
+    setProductName(productSearch.trim())
+    setError('')
   }
 
   const scanFile = async (file) => {
@@ -132,7 +140,9 @@ export default function AddStockModal({ products, onClose, onCreated }) {
 
         <div className="flex items-center gap-3 text-[9px] font-semibold uppercase tracking-[.14em] text-muted"><span className="h-px flex-1 bg-line" />Batch details<span className="h-px flex-1 bg-line" /></div>
         <form onSubmit={submit} className="grid gap-3.5 sm:grid-cols-2">
-          {productOptions.length > 0 && <label className="space-y-1.5 sm:col-span-2"><span className="text-[10px] font-semibold text-muted">Product</span><select required={!newProduct} value={productId} onChange={(event) => chooseProduct(event.target.value)} className="control h-10 w-full px-3 text-xs"><option value="" disabled>Select a product</option>{productOptions.map((product) => <option key={product.id} value={product.id}>{product.name} · {product.sku}</option>)}</select><button type="button" onClick={() => { setNewProduct(true); setProductId('') }} className="mt-1 text-[10px] font-semibold text-forest dark:text-emerald-300">Create a new product</button></label>}
+          {productOptions.length > 0 && (newProduct
+            ? <div className="sm:col-span-2"><button type="button" onClick={() => { setNewProduct(false); setProductName(''); setProductSearch(''); setProductId('') }} className="text-[10px] font-semibold text-forest dark:text-emerald-300">← Choose an existing product instead</button><p className="mt-1 text-[9px] text-muted">Type a new product name below, then add its SKU, category, and price.</p></div>
+            : <div className="space-y-2 sm:col-span-2"><label className="block space-y-1.5"><span className="text-[10px] font-semibold text-muted">Find a product by name or SKU</span><input value={productSearch} onChange={(event) => setProductSearch(event.target.value)} placeholder="Search products, or type a new name" className="control h-10 w-full px-3 text-xs" /></label><select required value={productId} onChange={(event) => chooseProduct(event.target.value)} className="control h-10 w-full px-3 text-xs"><option value="" disabled>Select an existing product</option>{productOptions.filter((product) => `${product.name} ${product.sku}`.toLowerCase().includes(productSearch.toLowerCase())).map((product) => <option key={product.id} value={product.id}>{product.name} · {product.sku}</option>)}</select>{productSearch.trim() && !productOptions.some((product) => `${product.name} ${product.sku}`.toLowerCase() === productSearch.trim().toLowerCase()) && <button type="button" onClick={startNewProduct} className="inline-flex h-9 items-center rounded-lg border border-forest/20 bg-forest/5 px-3 text-[10px] font-semibold text-forest transition hover:bg-forest/10 dark:text-emerald-300">+ Create “{productSearch.trim()}” as a new product</button>}</div>)}
           {newProduct && <><label className="space-y-1.5"><span className="text-[10px] font-semibold text-muted">Product name</span><input required value={productName} onChange={(e) => setProductName(e.target.value)} placeholder="e.g. Fresh strawberries" className="control h-10 w-full px-3 text-xs" /></label><label className="space-y-1.5"><span className="text-[10px] font-semibold text-muted">SKU / item code</span><input required value={sku} onChange={(e) => setSku(e.target.value)} placeholder="e.g. FRU-105" className="control h-10 w-full px-3 text-xs" /></label><label className="space-y-1.5"><span className="text-[10px] font-semibold text-muted">Category</span><input required value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Dairy, produce, pharmacy…" className="control h-10 w-full px-3 text-xs" /></label><label className="space-y-1.5"><span className="text-[10px] font-semibold text-muted">Unit price ({currency})</span><input required min="0" step="0.01" type="number" value={basePrice} onChange={(e) => setBasePrice(e.target.value)} className="control h-10 w-full px-3 text-xs" /><span className="block text-[9px] text-muted">Preview: {formatCurrency(Number(basePrice) || 0)} per unit</span></label><label className="space-y-1.5"><span className="text-[10px] font-semibold text-muted">Target storage temp (°C)</span><input required step="0.1" type="number" value={optimalTemp} onChange={(e) => { setOptimalTemp(e.target.value); setTemperature(e.target.value) }} className="control h-10 w-full px-3 text-xs" /></label></>}
           <label className="space-y-1.5"><span className="text-[10px] font-semibold text-muted">Quantity (units)</span><input required min="1" step="1" type="number" value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="e.g. 48" className="control h-10 w-full px-3 text-xs" /></label>
           <label className="space-y-1.5"><span className="text-[10px] font-semibold text-muted">Printed expiry</span><input required type="date" value={expiry} onChange={(event) => setExpiry(event.target.value)} className="control h-10 w-full px-3 text-xs" /></label>

@@ -292,6 +292,32 @@ def trigger_alerts(request):
             notifications.append({"id":f"supplier-reorder-{p.id}","recipient_role":"supplier","recipient_label":f"{p.category} supplier (simulated)","channels":["whatsapp","email"],"kind":"low_stock_reorder","subject":f"Reorder request: {p.name} · {p.sku}","whatsapp":{"to":f"SIMULATED_SUPPLIER_{p.sku}","type":"text","text":text},"email":{"to":f"SIMULATED_SUPPLIER_{p.sku}","subject":f"Freshstock reorder request — {p.sku}","body":text},"simulated":True})
     return Response({"triggered_at":timezone.localtime().isoformat(timespec="seconds"),"simulated":True,"summary":{"at_risk_batches":len(alerts),"discount_tags":len(tags),"supplier_reorders":len(reorders),"notifications":len(notifications)},"discount_tags":tags,"near_expiry_batches":alerts,"reorder_alerts":reorders,"notifications":notifications})
 
+def _parse_expiry_date_text(value):
+    value = value.strip()
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y",
+                "%m/%d/%Y", "%m-%d-%Y", "%m.%d.%Y", "%d/%m/%y", "%d-%m-%y",
+                "%d-%b-%Y", "%d-%B-%Y", "%b %d, %Y", "%B %d, %Y", "%b %d %Y", "%B %d %Y",
+                "%d %b %Y", "%d %B %Y", "%m/%Y", "%m-%Y"):
+        try:
+            parsed = datetime.strptime(value, fmt)
+            if fmt in ("%m/%Y", "%m-%Y"):
+                import calendar
+                return date(parsed.year, parsed.month, calendar.monthrange(parsed.year, parsed.month)[1])
+            return parsed.date()
+        except ValueError:
+            continue
+    return None
+
+
+def _extract_expiry_date(raw_text):
+    match=re.search(r"(?:EXP(?:IRY)?(?:\s*DATE)?|BEST\s*BEFORE|USE\s*BY|BBE)\s*[:#-]?\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[-/.]\d{4}|\d{1,2}[-\s][A-Za-z]{3,9}[-,\s]\d{4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4})",raw_text,re.I)
+    return _parse_expiry_date_text(match.group(1)) if match else None
+
+
 @api_view(["POST"])
 @parser_classes([MultiPartParser, FormParser])
 def scan_label(request):
@@ -314,6 +340,8 @@ def scan_label(request):
             response=httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}",timeout=30,json={"contents":[{"parts":[{"text":"Extract product_name, sku, batch_number, quantity (integer), printed_expiry (ISO YYYY-MM-DD), and recommended_storage_temp (number Celsius) from the package image. Return JSON only; use null if unknown."},{"inline_data":{"mime_type":upload.content_type or "image/jpeg","data":base64.b64encode(raw_bytes).decode("ascii")}}]}],"generationConfig":{"responseMimeType":"application/json"}})
             response.raise_for_status(); fields=json.loads(response.json()["candidates"][0]["content"]["parts"][0]["text"])
             exp=fields.get("printed_expiry")
+            parsed_expiry=_parse_expiry_date_text(str(exp)) if exp else None
+            if parsed_expiry: exp=parsed_expiry.isoformat()
             return Response({"product_name":fields.get("product_name"),"sku":fields.get("sku"),"batch_number":fields.get("batch_number"),"quantity":fields.get("quantity"),"printed_expiry":exp,"expiry_date":exp,"recommended_storage_temp":fields.get("recommended_storage_temp"),"extraction_method":"gemini_vision"})
         if api_key:
             import httpx
@@ -325,23 +353,13 @@ def scan_label(request):
                     {"type":"image_url","image_url":{"url":f"data:{mime};base64,{base64.b64encode(raw_bytes).decode('ascii')}"}}]}]})
             response.raise_for_status(); fields=json.loads(response.json()["choices"][0]["message"]["content"])
             exp=fields.get("printed_expiry") or fields.get("expiry_date")
+            parsed_expiry=_parse_expiry_date_text(str(exp)) if exp else None
+            if parsed_expiry: exp=parsed_expiry.isoformat()
             return Response({"product_name":fields.get("product_name"),"sku":fields.get("sku"),"batch_number":fields.get("batch_number"),"quantity":fields.get("quantity"),"printed_expiry":exp,"expiry_date":exp,"recommended_storage_temp":fields.get("recommended_storage_temp"),"extraction_method":"openai_vision"})
         import pytesseract
         raw=pytesseract.image_to_string(image)
     except Exception as exc: return Response({"detail":"OCR could not read this image. Install Tesseract OCR and try again."},status=503)
-    expiry=re.search(r"(?:EXP(?:IRY)?|BEST\s*BEFORE)\s*[:#-]?\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[-/.]\d{4})",raw,re.I)
-    date_value=None
-    if expiry:
-        val=expiry.group(1)
-        for fmt in ("%Y-%m-%d","%Y/%m/%d","%Y.%m.%d","%d/%m/%Y","%d-%m-%Y","%d.%m.%Y","%m/%d/%Y","%m-%d-%Y","%m.%d.%Y","%d/%m/%y","%d-%m-%y","%m/%Y","%m-%Y"):
-            try:
-                dt=datetime.strptime(val,fmt)
-                if fmt in ("%m/%Y","%m-%Y"):
-                    import calendar
-                    date_value=date(dt.year,dt.month,calendar.monthrange(dt.year,dt.month)[1])
-                else: date_value=dt.date()
-                break
-            except ValueError: continue
+    date_value=_extract_expiry_date(raw)
     qty=re.search(r"(?:QTY|QUANTITY)\s*[:#-]?\s*(\d+)",raw,re.I); batch=re.search(r"(?:BATCH|LOT)\s*[:#-]?\s*([A-Z0-9-]+)",raw,re.I)
     lines=[x.strip() for x in raw.splitlines() if x.strip()]
     sku_match=re.search(r"(?:SKU|ITEM\s*NO)\s*[:#-]?\s*([A-Z0-9-]+)",raw,re.I)

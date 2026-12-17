@@ -3,7 +3,7 @@ from .models import ActivityLog, Batch, Product, SalesLog, StaffUser
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    list_display = ("sku", "name", "category", "base_price", "optimal_temp")
+    list_display = ("sku", "name", "category", "base_price", "optimal_temp", "baseline_daily_demand")
     search_fields = ("sku", "name", "category")
     list_filter = ("category",)
     ordering = ("name",)

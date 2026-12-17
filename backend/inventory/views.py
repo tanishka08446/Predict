@@ -24,7 +24,8 @@ def _sales(product_id):
 def _risk(batch, history=None):
     return calculate_waste_risk(batch.product_id, batch.quantity, batch.predicted_expiry,
         history if history is not None else _sales(batch.product_id), optimal_temp=batch.product.optimal_temp,
-        current_temp=batch.current_temp, printed_expiry=batch.printed_expiry, markdown_percent=batch.markdown_percent or 0)
+        current_temp=batch.current_temp, printed_expiry=batch.printed_expiry, markdown_percent=batch.markdown_percent or 0,
+        baseline_daily_demand=batch.product.baseline_daily_demand)
 
 def _recalc(batch, product, history=None):
     batch.predicted_expiry = predict_effective_expiry(batch.printed_expiry, batch.received_date, product.optimal_temp, batch.current_temp)
@@ -197,8 +198,13 @@ def import_inventory_csv(request):
                 sku=data.get("sku","").upper(); name=data.get("product_name") or data.get("name")
                 if not sku or not name: raise ValueError(f"Row {n}: SKU and product_name are required.")
                 p=Product.objects.filter(sku=sku).first()
-                if not p: p=Product.objects.create(sku=sku,name=name,category=data.get("category") or "Uncategorized",base_price=float(data["base_price"]),optimal_temp=float(data.get("optimal_temp") or 4))
-                expiry=date.fromisoformat(data["printed_expiry"]); received=date.fromisoformat(data.get("received_date") or date.today().isoformat()); qty=int(data["quantity"]); temp=float(data.get("current_temp") or p.optimal_temp)
+                category=data.get("category") or "Uncategorized"
+                category_key=category.lower()
+                default_temp=4 if any(term in category_key for term in ("fruit", "vegetable", "dairy", "meat", "produce")) else 20
+                prior=float(data.get("daily_demand_prior") or data.get("daily_demand_forecast") or 0)
+                if not p: p=Product.objects.create(sku=sku,name=name,category=category,base_price=float(data["base_price"]),optimal_temp=float(data.get("optimal_temp") or default_temp),baseline_daily_demand=prior)
+                elif prior > 0 and p.baseline_daily_demand <= 0: p.baseline_daily_demand=prior; p.save(update_fields=["baseline_daily_demand"])
+                expiry=date.fromisoformat(data["printed_expiry"]); received=date.fromisoformat(data.get("received_date") or min(date.today(), expiry).isoformat()); qty=int(data["quantity"]); temp=float(data.get("current_temp") or data.get("optimal_temp") or p.optimal_temp)
                 b=Batch.objects.create(product=p,quantity=qty,received_date=received,printed_expiry=expiry,predicted_expiry=expiry,current_temp=temp,status="healthy")
                 _recalc(b,p); b.save(update_fields=["predicted_expiry","status"]); _log("STOCK_ADDED",p,b,qty,qty,qty*p.base_price,"Imported from inventory CSV",request); created+=1
         return Response({"created_batches":created,"dashboard":_dashboard()})

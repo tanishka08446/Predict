@@ -6,6 +6,9 @@ class Product(models.Model):
     category = models.CharField(max_length=80, db_index=True)
     base_price = models.FloatField()
     optimal_temp = models.FloatField()
+    # Optional forecast prior supplied by an inventory import. Real SalesLog
+    # observations take precedence once they are available.
+    baseline_daily_demand = models.FloatField(default=0)
     class Meta: db_table = "products"
     def __str__(self): return f"{self.sku} — {self.name}"
 

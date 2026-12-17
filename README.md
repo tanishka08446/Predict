@@ -6,7 +6,7 @@ Freshstock is a deployable, mobile-friendly inventory and expiry workspace. Djan
 
 **[Open Freshstock AI on GitHub Pages](https://tanishka08446.github.io/Predict/)**
 
-The live demo opens with a clean, empty store—no sample products or batches. Add your own product and stock, then try AI expiry and FEFO sorting, temperature simulation, dynamic markdowns, sales, and the history log. The GitHub Pages version runs entirely in your browser and stores demo changes in that browser's local storage; data is not shared with other visitors or devices and may be removed if browser storage is cleared. Label images can be uploaded, but the static browser demo asks you to enter any text it cannot read manually.
+The live demo opens with a clean, empty store—no sample products or batches. Add your own product and stock, or choose **Import uploaded 1,000-row dataset** in the inventory import window to load the supplied mall-products workbook. The GitHub Pages version runs entirely in your browser and stores changes in that browser's local storage; data is not shared with other visitors or devices and may be removed if browser storage is cleared. Label images can be uploaded, but the static browser demo asks you to enter any text it cannot read manually.
 
 GitHub Pages automatically rebuilds and publishes the frontend when changes are pushed to `main`. The Django backend instructions below are for running a private, shared store deployment.
 
@@ -75,6 +75,10 @@ Inventory data is shared by signed-in store teammates; `/api/health` remains pub
 `Product`, `Batch`, `SalesLog`, `ActivityLog`, and `StaffUser` live in `backend/inventory/models.py` and are available in Django Admin at `/admin/`. The optional sample loader is `cd backend && python manage.py seed_demo`; it only loads into an empty store unless `--force` is specified. Startup never seeds inventory. `DB_ENGINE` supports `sqlite`, `postgresql`, and `mysql`; configure `DB_*` values in `.env` for a server database.
 
 Expiry estimates use the recorded temperature on each batch with the temperature-adjusted shelf-life engine and daily sales history. Dashboard requests include current model forecasts; the browser polls the dashboard every 30 seconds and refreshes right after a sale or inventory change.
+
+### Supplied mall-products dataset
+
+The import window includes all 1,000 rows from `Freshstock_1000_Mall_Products_Dataset`. It preserves each row's SKU, product, category, unit price, quantity, and **printed expiry**. Where the workbook has no storage temperatures, import uses a broad category default (4°C for fruit, vegetable, and dairy; 20°C for other categories) as an initial target/current value; replace these with actual store readings. The sheet has no receipt dates, so it provides no evidence about prior temperature exposure. Its daily demand forecast is used only as a low-confidence starting prior until real `SalesLog` history is recorded. The workbook's `AI predicted expiry` and risk/status columns are not treated as verified outcomes and are not imported. The thermal model never extends an expiry past the printed label date. This dataset has no observed spoilage or temperature history, so it cannot by itself train or validate more accurate product-specific expiry predictions.
 
 ## AI & Machine Learning architecture
 

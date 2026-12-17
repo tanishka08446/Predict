@@ -25,12 +25,11 @@ const record = (store, action_type, product, batch, quantity_delta, details, fin
 }
 
 function effectiveExpiry(batch, product) {
-  const today = localToday()
+  const printed = batch.printed_expiry
   const baseDays = Math.max(0, dateDistance(batch.printed_expiry, batch.received_date))
-  const elapsed = Math.max(0, dateDistance(today, batch.received_date))
-  const rate = Math.min(8, Math.max(0.25, 2 ** ((Number(batch.current_temp) - Number(product.optimal_temp)) / 10)))
-  const remaining = Math.max(0, baseDays - elapsed * rate)
-  return plusDays(today, Math.max(0, Math.ceil(remaining / rate)))
+  const rate = Math.min(8, Math.max(1, 2 ** ((Number(batch.current_temp) - Number(product.optimal_temp)) / 10)))
+  const thermalDate = plusDays(batch.received_date, Math.max(0, Math.ceil(baseDays / rate)))
+  return thermalDate < printed ? thermalDate : printed
 }
 
 function riskFor(store, product, batch) {
@@ -43,7 +42,8 @@ function riskFor(store, product, batch) {
     const date = plusDays(localToday(), index)
     const weekdaySales = history.filter((sale) => new Date(`${sale.date}T00:00:00Z`).getUTCDay() === new Date(`${date}T00:00:00Z`).getUTCDay()).slice(-5)
     const dayVelocity = weekdaySales.length ? weekdaySales.reduce((sum, sale) => sum + Number(sale.units_sold || 0), 0) / weekdaySales.length : velocity
-    return { date, predicted_units: Math.max(0, Number(dayVelocity.toFixed(2))) }
+    const prior = Number(product.baseline_daily_demand) || 0
+    return { date, predicted_units: Math.max(0, Number((history.length ? dayVelocity : prior).toFixed(2))) }
   })
   const predicted_sales = forecasts.reduce((sum, forecast) => sum + forecast.predicted_units, 0)
   const expected_sold = Math.min(Number(batch.quantity), Math.floor(predicted_sales))
@@ -54,7 +54,7 @@ function riskFor(store, product, batch) {
   const estimated_sell_through = batch.quantity ? Math.max(0, Math.min(100, Math.round((Number(batch.quantity) - estimated_waste_units) / Number(batch.quantity) * 100))) : 100
   const thermal_variance = Number((Number(batch.current_temp) - Number(product.optimal_temp)).toFixed(1))
   const thermal_days = Math.max(0, dateDistance(batch.printed_expiry, expiry))
-  const model_confidence = history.length >= 7 ? 78 : history.length ? 48 : 25
+  const model_confidence = history.length >= 7 ? 78 : history.length ? 48 : Number(product.baseline_daily_demand) > 0 ? 35 : 25
   const spoilage_risk_factor = waste_share * 2 + Math.max(0, thermal_variance) * .035 + (1 - model_confidence / 100) * .3
   const spoilage_probability = Number(Math.min(99, Math.max(1, 100 * (1 - Math.exp(-spoilage_risk_factor)))).toFixed(1))
   const explanation = `AI pulled expiry forward by ${thermal_days} day(s) due to ${thermal_variance >= 0 ? '+' : ''}${thermal_variance}°C thermal variance; predicted ${estimated_sell_through}% sell-through leaves ~${estimated_waste_units} units at risk.`
@@ -121,7 +121,7 @@ async function routeLocalApi(input, init = {}) {
     const body = await parseBody(request)
     if (!body.name || !body.sku) return errorResponse('Product name and SKU are required.')
     if (store.products.some((item) => item.sku.toLowerCase() === String(body.sku).toLowerCase())) return errorResponse('That SKU already exists.')
-    const product = { id: store.nextProductId++, sku: String(body.sku).trim(), name: String(body.name).trim(), category: body.category || 'Grocery', base_price: Number(body.base_price) || 0, optimal_temp: Number(body.optimal_temp) || 4 }
+    const product = { id: store.nextProductId++, sku: String(body.sku).trim(), name: String(body.name).trim(), category: body.category || 'Grocery', base_price: Number(body.base_price) || 0, optimal_temp: Number(body.optimal_temp) || 4, baseline_daily_demand: Number(body.baseline_daily_demand) || 0 }
     store.products.push(product); saveStore(store); return jsonResponse(product, 201)
   }
   if (path === '/api/batches' && method === 'GET') return jsonResponse(dashboard(store).batches)
@@ -193,9 +193,15 @@ async function routeLocalApi(input, init = {}) {
     const lines = (await file.text()).replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean)
     const parseLine = (line) => { const cells = []; let value = ''; let quoted = false; for (let i=0;i<line.length;i++) { const c=line[i]; if (c==='"' && line[i+1]==='"' && quoted) { value+='"'; i++ } else if (c==='"') quoted=!quoted; else if (c===',' && !quoted) { cells.push(value.trim()); value='' } else value+=c } cells.push(value.trim()); return cells }
     const headers = (parseLine(lines.shift() || '')).map((x) => x.toLowerCase()); let imported_batches = 0
-    for (const line of lines) { const row = Object.fromEntries(parseLine(line).map((value,index)=>[headers[index],value])); if (!row.sku || !row.product_name || !row.quantity || !row.printed_expiry) continue
-      let product = store.products.find((item)=>item.sku.toLowerCase()===row.sku.toLowerCase()); if (!product) { product={id:store.nextProductId++,sku:row.sku,name:row.product_name,category:row.category||'Grocery',base_price:Number(row.base_price)||0,optimal_temp:Number(row.optimal_temp)||4}; store.products.push(product) }
-      const batch={id:store.nextBatchId++,product_id:product.id,quantity:Number(row.quantity)||0,received_date:row.received_date||localToday(),printed_expiry:row.printed_expiry,current_temp:Number(row.current_temp||product.optimal_temp),markdown_percent:null,disposed:false}; store.batches.push(batch); record(store,'STOCK_ADDED',product,batch,batch.quantity,`${batch.quantity} units imported from CSV.`); imported_batches++ }
+    for (const line of lines) { const row = Object.fromEntries(parseLine(line).map((value,index)=>[headers[index],value])); if (!row.sku || !row.product_name || row.quantity === '' || !row.printed_expiry) continue
+      const category = row.category || 'Grocery'
+      const defaultTemp = /fruit|vegetable|dairy|meat|produce/i.test(category) ? 4 : 20
+      const prior = Number(row.daily_demand_prior || row.daily_demand_forecast) || 0
+      let product = store.products.find((item)=>item.sku.toLowerCase()===row.sku.toLowerCase()); if (!product) { product={id:store.nextProductId++,sku:row.sku,name:row.product_name,category,base_price:Number(row.base_price)||0,optimal_temp:Number(row.optimal_temp)||defaultTemp,baseline_daily_demand:prior}; store.products.push(product) }
+      else if (prior > 0 && !(Number(product.baseline_daily_demand) > 0)) product.baseline_daily_demand=prior
+      const printedExpiry = row.printed_expiry
+      const receivedDate = row.received_date || (printedExpiry < localToday() ? printedExpiry : localToday())
+      const batch={id:store.nextBatchId++,product_id:product.id,quantity:Number(row.quantity),received_date:receivedDate,printed_expiry:printedExpiry,current_temp:Number(row.current_temp || row.optimal_temp || product.optimal_temp),markdown_percent:null,disposed:false}; store.batches.push(batch); record(store,'STOCK_ADDED',product,batch,batch.quantity,`${batch.quantity} units imported from CSV.`); imported_batches++ }
     if (!imported_batches) return errorResponse('No valid inventory rows were found.')
     saveStore(store); return jsonResponse({ imported_batches, dashboard: dashboard(store) })
   }

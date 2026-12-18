@@ -3,23 +3,63 @@
 @tailwind utilities;
 
 :root {
+  color-scheme: light;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --chart-grid: #e8eee9;
-  --chart-muted: #89968d;
-  --chart-hover: rgba(40, 75, 52, .05);
-  --chart-demand: #4f9a72;
-  --chart-remaining: #d59c50;
-  --color-main: 24 34 29;
-  --color-muted: 113 128 118;
-  --color-line: 230 236 231;
-  --color-panel: 255 255 255;
-  --color-subtle: 244 247 245;
-  --color-canvas: 246 248 246;
+  --chart-grid: #e9e0dc;
+  --chart-muted: #746974;
+  --chart-hover: rgba(104, 71, 94, .07);
+  --chart-demand: #749b8b;
+  --chart-remaining: #bd745f;
+  --color-main: 48 40 48;
+  --color-muted: 106 96 106;
+  --color-line: 231 219 219;
+  --color-panel: 255 252 248;
+  --color-subtle: 247 239 237;
+  --color-canvas: 247 241 237;
+  --color-accent: 104 71 94;
+  --metric-sage: #e0ece3;
+  --metric-sage-ink: #426b58;
+  --metric-peach: #f7e4d6;
+  --metric-peach-ink: #915331;
+  --metric-lilac: #ece2f0;
+  --metric-lilac-ink: #70567d;
+  --metric-blue: #e0eaf0;
+  --metric-blue-ink: #46697e;
+  --sidebar-surface: linear-gradient(165deg, #fffaf5 0%, #f6eceb 100%);
+  --header-surface: rgba(255, 250, 246, .94);
+  --watch-surface: linear-gradient(145deg, #fff9f1 0%, #f7e9df 100%);
+  --ai-surface: linear-gradient(110deg, #f8f0fa 0%, #fff8f3 100%);
 }
-.dark { --chart-grid: #1e293b; --chart-muted: #94a3b8; --chart-hover: rgba(148, 163, 184, .08); --chart-demand: #34d399; --chart-remaining: #fbbf24; --color-main: 241 245 249; --color-muted: 148 163 184; --color-line: 30 41 59; --color-panel: 15 23 42; --color-subtle: 30 41 59; --color-canvas: 2 6 23; }
+.dark {
+  color-scheme: dark;
+  --chart-grid: #403641;
+  --chart-muted: #b7a8b7;
+  --chart-hover: rgba(218, 183, 205, .1);
+  --chart-demand: #91b9a6;
+  --chart-remaining: #e5a18a;
+  --color-main: 248 238 244;
+  --color-muted: 187 172 186;
+  --color-line: 66 52 66;
+  --color-panel: 39 30 42;
+  --color-subtle: 52 40 54;
+  --color-canvas: 29 22 32;
+  --color-accent: 226 178 207;
+  --metric-sage: #30463e;
+  --metric-sage-ink: #a6d1b6;
+  --metric-peach: #513b35;
+  --metric-peach-ink: #f0b595;
+  --metric-lilac: #46364c;
+  --metric-lilac-ink: #d6b6e6;
+  --metric-blue: #30404c;
+  --metric-blue-ink: #a6cce2;
+  --sidebar-surface: linear-gradient(165deg, #302433 0%, #271d2a 100%);
+  --header-surface: rgba(39, 30, 42, .94);
+  --watch-surface: linear-gradient(145deg, #382b30 0%, #45302c 100%);
+  --ai-surface: linear-gradient(110deg, #392b42 0%, #30232f 100%);
+}
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
 body { margin: 0; min-width: 320px; min-height: 100vh; }
@@ -30,10 +70,28 @@ a { color: inherit; text-decoration: none; }
   .section-label { @apply mb-3 px-3 text-[9px] font-bold uppercase tracking-[.16em] text-muted; }
   .nav-item { @apply flex items-center gap-3 rounded-xl px-3 py-2.5 text-[12px] font-medium text-muted transition; }
   .nav-item:hover { @apply bg-subtle text-main; }
-  .nav-item.active { @apply bg-forest/10 font-semibold text-forest dark:text-emerald-300; }
+  .nav-item.active { @apply bg-forest/10 font-semibold text-forest dark:bg-accent/10 dark:text-accent; }
   .nav-count { @apply ml-auto rounded-full bg-subtle px-2 py-0.5 text-[9px] text-muted; }
   .icon-button { @apply relative grid h-9 w-9 place-items-center rounded-xl border border-line bg-panel text-muted transition hover:bg-subtle hover:text-main; }
   .control { @apply rounded-lg border border-line bg-panel text-main outline-none transition focus:border-forest/40 focus:ring-2 focus:ring-forest/10; }
 }
 
-::selection { background: #d9f1e4; color: #194a38; }
+.freshstock-shell {
+  background-color: rgb(var(--color-canvas));
+  background-image: radial-gradient(ellipse at 92% 0%, rgba(202, 152, 174, .19), transparent 38%), radial-gradient(ellipse at 12% 60%, rgba(218, 185, 158, .12), transparent 45%);
+  background-attachment: fixed;
+}
+.workspace-sidebar { background: var(--sidebar-surface); }
+#overview { background: var(--header-surface); }
+.brand-mark { background: linear-gradient(145deg, #a66b87, #68475e 78%); }
+.metric-card { background: linear-gradient(120deg, rgb(var(--color-panel)) 25%, var(--metric-tint) 125%); }
+.metric-card--sage { --metric-tint: var(--metric-sage); --metric-ink: var(--metric-sage-ink); }
+.metric-card--peach { --metric-tint: var(--metric-peach); --metric-ink: var(--metric-peach-ink); }
+.metric-card--lilac { --metric-tint: var(--metric-lilac); --metric-ink: var(--metric-lilac-ink); }
+.metric-card--blue { --metric-tint: var(--metric-blue); --metric-ink: var(--metric-blue-ink); }
+.metric-icon { background: linear-gradient(140deg, var(--metric-tint), rgb(var(--color-panel))); color: var(--metric-ink); }
+.watch-panel { background: var(--watch-surface); }
+.ai-panel { background: var(--ai-surface); }
+.onboarding-panel { background: var(--ai-surface); }
+
+::selection { background: #e8ccdf; color: #50354a; }

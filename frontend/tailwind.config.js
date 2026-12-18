@@ -5,10 +5,11 @@ export default {
   theme: {
     extend: {
       colors: {
-        ink: '#18221d',
-        forest: '#194a38',
-        'forest-dark': '#123b2c',
-        mint: '#d9f1e4',
+        ink: '#302a30',
+        forest: '#68475e',
+        'forest-dark': '#50354a',
+        mint: '#dcebe3',
+        accent: 'rgb(var(--color-accent) / <alpha-value>)',
         main: 'rgb(var(--color-main) / <alpha-value>)',
         muted: 'rgb(var(--color-muted) / <alpha-value>)',
         line: 'rgb(var(--color-line) / <alpha-value>)',
@@ -17,8 +18,8 @@ export default {
         canvas: 'rgb(var(--color-canvas) / <alpha-value>)',
       },
       boxShadow: {
-        card: '0 12px 32px rgba(25, 54, 39, .06)',
-        'card-hover': '0 18px 42px rgba(25, 54, 39, .12)',
+        card: '0 8px 24px rgba(76, 53, 65, .055), 0 2px 5px rgba(76, 53, 65, .025)',
+        'card-hover': '0 14px 32px rgba(76, 53, 65, .12), 0 3px 8px rgba(76, 53, 65, .04)',
       },
     },
   },

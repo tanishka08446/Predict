@@ -4,7 +4,7 @@ import { useCurrency } from './context/CurrencyContext.jsx'
 
 const today = () => new Date().toISOString().slice(0, 10)
 
-export default function AddStockModal({ products, onClose, onCreated }) {
+export default function AddStockModal({ products, onClose, onCreated, defaultCategory = 'Grocery' }) {
   const { currency, formatCurrency } = useCurrency()
   const [productOptions, setProductOptions] = useState(products)
   const [productId, setProductId] = useState(products[0]?.id ? String(products[0].id) : '')
@@ -18,9 +18,9 @@ export default function AddStockModal({ products, onClose, onCreated }) {
   const [newProduct, setNewProduct] = useState(!products.length)
   const [productName, setProductName] = useState('')
   const [sku, setSku] = useState('')
-  const [category, setCategory] = useState('Grocery')
+  const [category, setCategory] = useState(defaultCategory)
   const [basePrice, setBasePrice] = useState('')
-  const [optimalTemp, setOptimalTemp] = useState('4')
+  const [optimalTemp, setOptimalTemp] = useState(/pharma|medical|health/i.test(defaultCategory) || /shopping|general/i.test(defaultCategory) ? '20' : '4')
 
   const selectedProduct = productOptions.find((product) => String(product.id) === productId)
 

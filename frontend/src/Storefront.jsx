@@ -1,0 +1,62 @@
+import { useMemo, useState } from 'react'
+import { ArrowRight, Minus, Plus, ShoppingBag, ShoppingCart, Trash2 } from 'lucide-react'
+
+const hubTerms = {
+  grocery: /fruit|vegetable|produce|dairy|milk|meat|bakery|grocery|food|snack|beverage|dry fruit|nut|grain|spice|frozen|ghee|strawberr|grape/i,
+  medical: /pharma|medicine|medical|health|drug|tablet|capsule|insulin|amoxicillin|bandage|first aid/i,
+}
+
+export function hubForProduct(product) {
+  const text = `${product.category || ''} ${product.name || ''} ${product.sku || ''}`
+  if (hubTerms.medical.test(text)) return 'medical'
+  if (hubTerms.grocery.test(text)) return 'grocery'
+  return 'shopping'
+}
+
+const money = (amount, formatCurrency) => formatCurrency(Number(amount) || 0)
+
+export default function Storefront({ hub, products, batches, formatCurrency, onPurchase }) {
+  const [cart, setCart] = useState({})
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const available = useMemo(() => products.map((product) => ({
+    ...product,
+    stock: batches.filter((batch) => batch.product_id === product.id && !batch.disposed).reduce((sum, batch) => sum + Number(batch.quantity || 0), 0),
+  })).filter((product) => hubForProduct(product) === hub && product.stock > 0), [products, batches, hub])
+  const count = Object.values(cart).reduce((sum, units) => sum + units, 0)
+  const total = available.reduce((sum, product) => sum + product.base_price * (cart[product.id] || 0), 0)
+  const hubNames = { grocery: 'Grocery Hub', medical: 'Medical Hub', shopping: 'Shopping Hub' }
+  const descriptions = { grocery: 'Fresh produce, pantry staples, dairy, and everyday groceries.', medical: 'Pharmacy and health essentials stocked by your store.', shopping: 'Everyday products available from your store.' }
+
+  const updateCart = (product, delta) => setCart((current) => {
+    const next = Math.max(0, Math.min(product.stock, (current[product.id] || 0) + delta))
+    const result = { ...current }
+    if (next) result[product.id] = next
+    else delete result[product.id]
+    return result
+  })
+
+  const checkout = async () => {
+    setBusy(true); setError('')
+    try {
+      await onPurchase(Object.entries(cart).map(([product_id, units_sold]) => ({ product_id: Number(product_id), units_sold })))
+      setCart({})
+    } catch (cause) { setError(cause.message || 'Could not complete this order.') }
+    finally { setBusy(false) }
+  }
+
+  return <section className="space-y-5">
+    <header className="overflow-hidden rounded-3xl border border-line bg-gradient-to-br from-[#fff6ee] via-[#fce8f0] to-[#eee2fa] p-6 shadow-card dark:from-[#49333e] dark:via-[#44303f] dark:to-[#3b304c] sm:p-8">
+      <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-[9px] font-bold uppercase tracking-[.2em] text-forest dark:text-accent">Storefront · {hubNames[hub]}</p><h2 className="mt-2 text-2xl font-semibold tracking-tight text-main sm:text-3xl">Shop {hub === 'grocery' ? 'fresh' : hub === 'medical' ? 'health' : 'everyday'} essentials</h2><p className="mt-2 max-w-xl text-xs leading-relaxed text-muted">{descriptions[hub]} Every purchase updates store stock and sales history.</p></div><div className="flex h-12 items-center gap-2 rounded-2xl border border-white/70 bg-white/65 px-4 text-sm font-semibold text-forest shadow-sm dark:border-white/10 dark:bg-black/10 dark:text-accent"><ShoppingBag size={17} />{count} in bag</div></div>
+    </header>
+    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="grid content-start gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+        {available.map((product) => <article key={product.id} className="panel flex min-h-44 flex-col justify-between p-4 transition hover:-translate-y-0.5 hover:shadow-card-hover"><div><div className="flex items-start justify-between gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#f9e2ee] text-forest dark:bg-[#59384d] dark:text-accent"><ShoppingBag size={18} /></span><span className="rounded-full bg-emerald-500/10 px-2 py-1 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">{product.stock} available</span></div><h3 className="mt-4 text-sm font-semibold text-main">{product.name}</h3><p className="mt-1 text-[10px] text-muted">{product.category} · {product.sku}</p><p className="mt-2 text-sm font-semibold text-forest dark:text-accent">{money(product.base_price, formatCurrency)}</p></div><div className="mt-4 flex justify-end">{cart[product.id] ? <div className="inline-flex items-center gap-3 rounded-xl bg-subtle p-1"><button aria-label={`Remove one ${product.name}`} onClick={() => updateCart(product, -1)} className="icon-button h-8 w-8"><Minus size={13} /></button><span className="min-w-4 text-center text-xs font-semibold tabular-nums">{cart[product.id]}</span><button aria-label={`Add one ${product.name}`} onClick={() => updateCart(product, 1)} disabled={cart[product.id] >= product.stock} className="icon-button h-8 w-8"><Plus size={13} /></button></div> : <button onClick={() => updateCart(product, 1)} className="inline-flex h-9 items-center gap-2 rounded-xl bg-forest px-3 text-[10px] font-semibold text-white hover:bg-forest-dark"><Plus size={13} />Add to bag</button>}</div></article>)}
+        {!available.length && <div className="panel p-8 text-center sm:col-span-2 2xl:col-span-3"><span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-subtle text-muted"><ShoppingBag size={20} /></span><h3 className="mt-4 text-sm font-semibold text-main">This hub is ready for products</h3><p className="mx-auto mt-2 max-w-md text-[11px] leading-relaxed text-muted">Add stock and set its category to {hub === 'medical' ? 'Pharmacy or Medical' : hub === 'grocery' ? 'Grocery, Produce, Dairy, or Pantry' : 'Shopping or General'} to list it here. The medical catalog can be imported when you provide your database.</p></div>}
+      </div>
+      <aside className="panel h-fit p-5 xl:sticky xl:top-24"><div className="flex items-center justify-between"><div><h3 className="text-sm font-semibold text-main">Your bag</h3><p className="mt-1 text-[10px] text-muted">{count} item{count === 1 ? '' : 's'}</p></div><ShoppingCart size={17} className="text-forest dark:text-accent" /></div>
+        {count ? <div className="mt-4 space-y-3">{available.filter((product) => cart[product.id]).map((product) => <div key={product.id} className="flex items-center gap-2 text-[10px]"><span className="min-w-0 flex-1 truncate text-main">{product.name} × {cart[product.id]}</span><span className="font-medium tabular-nums text-main">{money(product.base_price * cart[product.id], formatCurrency)}</span><button aria-label={`Remove ${product.name} from bag`} onClick={() => setCart(({ [product.id]: _, ...rest }) => rest)} className="text-muted hover:text-red-600"><Trash2 size={13} /></button></div>)}<div className="flex justify-between border-t border-line pt-3 text-xs font-semibold"><span>Total</span><span>{money(total, formatCurrency)}</span></div>{error && <p role="alert" className="rounded-lg bg-red-500/5 p-2 text-[10px] text-red-700 dark:text-red-300">{error}</p>}<button onClick={checkout} disabled={busy} className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-forest text-xs font-semibold text-white hover:bg-forest-dark disabled:opacity-60">{busy ? 'Placing order…' : <>Place store order <ArrowRight size={14} /></>}</button><p className="text-center text-[9px] leading-relaxed text-muted">Order is recorded by the store. Payment and delivery setup can be connected later.</p></div> : <p className="mt-5 rounded-xl bg-subtle/70 p-4 text-center text-[10px] text-muted">Add an in-stock item to start your order.</p>}
+      </aside>
+    </div>
+  </section>
+}

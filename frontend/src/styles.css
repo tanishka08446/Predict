@@ -8,57 +8,57 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --chart-grid: #e9e0dc;
-  --chart-muted: #746974;
-  --chart-hover: rgba(104, 71, 94, .07);
-  --chart-demand: #749b8b;
-  --chart-remaining: #bd745f;
-  --color-main: 48 40 48;
-  --color-muted: 106 96 106;
-  --color-line: 231 219 219;
-  --color-panel: 255 252 248;
-  --color-subtle: 247 239 237;
-  --color-canvas: 247 241 237;
-  --color-accent: 104 71 94;
-  --metric-sage: #e0ece3;
-  --metric-sage-ink: #426b58;
-  --metric-peach: #f7e4d6;
-  --metric-peach-ink: #915331;
-  --metric-lilac: #ece2f0;
-  --metric-lilac-ink: #70567d;
-  --metric-blue: #e0eaf0;
-  --metric-blue-ink: #46697e;
-  --sidebar-surface: linear-gradient(165deg, #fffaf5 0%, #f6eceb 100%);
-  --header-surface: rgba(255, 250, 246, .94);
-  --watch-surface: linear-gradient(145deg, #fff9f1 0%, #f7e9df 100%);
-  --ai-surface: linear-gradient(110deg, #f8f0fa 0%, #fff8f3 100%);
+  --chart-grid: #eadde1;
+  --chart-muted: #70616c;
+  --chart-hover: rgba(151, 68, 102, .08);
+  --chart-demand: #4c9d80;
+  --chart-remaining: #d46d50;
+  --color-main: 46 37 47;
+  --color-muted: 101 88 100;
+  --color-line: 234 216 224;
+  --color-panel: 255 253 251;
+  --color-subtle: 252 238 244;
+  --color-canvas: 255 246 241;
+  --color-accent: 151 68 102;
+  --metric-sage: #bfe7d3;
+  --metric-sage-ink: #286a50;
+  --metric-peach: #ffd7b8;
+  --metric-peach-ink: #944c28;
+  --metric-lilac: #e4cff6;
+  --metric-lilac-ink: #704594;
+  --metric-blue: #c8e5fa;
+  --metric-blue-ink: #326887;
+  --sidebar-surface: linear-gradient(165deg, #fffaf5 0%, #fceaf1 100%);
+  --header-surface: rgba(255, 251, 248, .96);
+  --watch-surface: linear-gradient(145deg, #fff9ed 0%, #ffe8d8 100%);
+  --ai-surface: linear-gradient(110deg, #f2e5ff 0%, #fff1e7 100%);
 }
 .dark {
   color-scheme: dark;
-  --chart-grid: #403641;
-  --chart-muted: #b7a8b7;
-  --chart-hover: rgba(218, 183, 205, .1);
-  --chart-demand: #91b9a6;
-  --chart-remaining: #e5a18a;
-  --color-main: 248 238 244;
-  --color-muted: 187 172 186;
-  --color-line: 66 52 66;
-  --color-panel: 39 30 42;
-  --color-subtle: 52 40 54;
-  --color-canvas: 29 22 32;
-  --color-accent: 226 178 207;
-  --metric-sage: #30463e;
-  --metric-sage-ink: #a6d1b6;
-  --metric-peach: #513b35;
-  --metric-peach-ink: #f0b595;
-  --metric-lilac: #46364c;
-  --metric-lilac-ink: #d6b6e6;
-  --metric-blue: #30404c;
-  --metric-blue-ink: #a6cce2;
-  --sidebar-surface: linear-gradient(165deg, #302433 0%, #271d2a 100%);
-  --header-surface: rgba(39, 30, 42, .94);
-  --watch-surface: linear-gradient(145deg, #382b30 0%, #45302c 100%);
-  --ai-surface: linear-gradient(110deg, #392b42 0%, #30232f 100%);
+  --chart-grid: #4a3b4c;
+  --chart-muted: #c8b4c7;
+  --chart-hover: rgba(236, 173, 208, .12);
+  --chart-demand: #83d2ad;
+  --chart-remaining: #ffa382;
+  --color-main: 255 243 250;
+  --color-muted: 199 179 197;
+  --color-line: 77 57 77;
+  --color-panel: 45 33 47;
+  --color-subtle: 61 43 62;
+  --color-canvas: 34 24 37;
+  --color-accent: 255 184 219;
+  --metric-sage: #315746;
+  --metric-sage-ink: #a5edc5;
+  --metric-peach: #633e32;
+  --metric-peach-ink: #ffc19d;
+  --metric-lilac: #50385f;
+  --metric-lilac-ink: #e3b9ff;
+  --metric-blue: #304b60;
+  --metric-blue-ink: #a9dcff;
+  --sidebar-surface: linear-gradient(165deg, #39273a 0%, #2d2031 100%);
+  --header-surface: rgba(45, 33, 47, .96);
+  --watch-surface: linear-gradient(145deg, #423035 0%, #52342d 100%);
+  --ai-surface: linear-gradient(110deg, #433051 0%, #392733 100%);
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
@@ -78,13 +78,16 @@ a { color: inherit; text-decoration: none; }
 
 .freshstock-shell {
   background-color: rgb(var(--color-canvas));
-  background-image: radial-gradient(ellipse at 92% 0%, rgba(202, 152, 174, .19), transparent 38%), radial-gradient(ellipse at 12% 60%, rgba(218, 185, 158, .12), transparent 45%);
+  background-image: radial-gradient(ellipse at 92% 0%, rgba(244, 157, 199, .28), transparent 40%), radial-gradient(ellipse at 12% 60%, rgba(255, 203, 150, .20), transparent 45%);
   background-attachment: fixed;
+}
+.dark .freshstock-shell {
+  background-image: radial-gradient(ellipse at 92% 0%, rgba(190, 86, 143, .18), transparent 40%), radial-gradient(ellipse at 12% 60%, rgba(191, 112, 78, .10), transparent 45%);
 }
 .workspace-sidebar { background: var(--sidebar-surface); }
 #overview { background: var(--header-surface); }
-.brand-mark { background: linear-gradient(145deg, #a66b87, #68475e 78%); }
-.metric-card { background: linear-gradient(120deg, rgb(var(--color-panel)) 25%, var(--metric-tint) 125%); }
+.brand-mark { background: linear-gradient(145deg, #df83a7, #974466 78%); }
+.metric-card { background: linear-gradient(120deg, rgb(var(--color-panel)) 18%, var(--metric-tint) 105%); }
 .metric-card--sage { --metric-tint: var(--metric-sage); --metric-ink: var(--metric-sage-ink); }
 .metric-card--peach { --metric-tint: var(--metric-peach); --metric-ink: var(--metric-peach-ink); }
 .metric-card--lilac { --metric-tint: var(--metric-lilac); --metric-ink: var(--metric-lilac-ink); }
@@ -94,4 +97,4 @@ a { color: inherit; text-decoration: none; }
 .ai-panel { background: var(--ai-surface); }
 .onboarding-panel { background: var(--ai-surface); }
 
-::selection { background: #e8ccdf; color: #50354a; }
+::selection { background: #f3bfda; color: #683048; }

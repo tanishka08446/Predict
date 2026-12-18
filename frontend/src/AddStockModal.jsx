@@ -3,6 +3,7 @@ import { AlertCircle, LoaderCircle, PackagePlus, Search, X } from 'lucide-react'
 import { useCurrency } from './context/CurrencyContext.jsx'
 
 const today = () => new Date().toISOString().slice(0, 10)
+const defaultStorageTemp = (category) => /pharma|medical|health|shopping|general/i.test(category) ? '20' : '4'
 
 export default function AddStockModal({ products, onClose, onCreated, defaultCategory = 'Grocery' }) {
   const { currency, formatCurrency } = useCurrency()
@@ -12,7 +13,7 @@ export default function AddStockModal({ products, onClose, onCreated, defaultCat
   const [productListOpen, setProductListOpen] = useState(false)
   const [quantity, setQuantity] = useState('')
   const [expiry, setExpiry] = useState('')
-  const [temperature, setTemperature] = useState(products[0]?.optimal_temp ?? '')
+  const [temperature, setTemperature] = useState(products[0]?.optimal_temp ?? defaultStorageTemp(defaultCategory))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [newProduct, setNewProduct] = useState(!products.length)
@@ -20,7 +21,7 @@ export default function AddStockModal({ products, onClose, onCreated, defaultCat
   const [sku, setSku] = useState('')
   const [category, setCategory] = useState(defaultCategory)
   const [basePrice, setBasePrice] = useState('')
-  const [optimalTemp, setOptimalTemp] = useState(/pharma|medical|health/i.test(defaultCategory) || /shopping|general/i.test(defaultCategory) ? '20' : '4')
+  const [optimalTemp, setOptimalTemp] = useState(defaultStorageTemp(defaultCategory))
 
   const selectedProduct = productOptions.find((product) => String(product.id) === productId)
 
@@ -36,6 +37,8 @@ export default function AddStockModal({ products, onClose, onCreated, defaultCat
     setNewProduct(true)
     setProductId('')
     setProductName(productSearch.trim())
+    setOptimalTemp(defaultStorageTemp(defaultCategory))
+    setTemperature(defaultStorageTemp(defaultCategory))
     setError('')
   }
 

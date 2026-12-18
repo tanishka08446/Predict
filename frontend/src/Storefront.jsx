@@ -3,7 +3,7 @@ import { ArrowRight, Minus, Plus, ShoppingBag, ShoppingCart, Trash2 } from 'luci
 
 const hubTerms = {
   grocery: /fruit|vegetable|produce|dairy|milk|meat|bakery|grocery|food|snack|beverage|dry fruit|nut|grain|spice|frozen|ghee|strawberr|grape/i,
-  medical: /pharma|medicine|medical|health|drug|tablet|capsule|insulin|amoxicillin|bandage|first aid/i,
+  medical: /pharma|medicine|medical|health|drug|tablet|caplet|capsule|insulin|amoxicillin|antibiotic|pain relief|fever|cold|cough|allergy|digestive|gut health|vitamin|supplement|chronic care|diabetes|heart|eye care|ear care|skin care|first aid|injectable|bandage/i,
 }
 
 export function hubForProduct(product) {
@@ -15,10 +15,11 @@ export function hubForProduct(product) {
 
 const money = (amount, formatCurrency) => formatCurrency(Number(amount) || 0)
 
-export default function Storefront({ hub, products, batches, formatCurrency, onPurchase }) {
+export default function Storefront({ hub, products, batches, formatCurrency, onPurchase, onImported }) {
   const [cart, setCart] = useState({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [importBusy, setImportBusy] = useState(false)
   const available = useMemo(() => products.map((product) => ({
     ...product,
     stock: batches.filter((batch) => batch.product_id === product.id && !batch.disposed).reduce((sum, batch) => sum + Number(batch.quantity || 0), 0),
@@ -27,6 +28,23 @@ export default function Storefront({ hub, products, batches, formatCurrency, onP
   const total = available.reduce((sum, product) => sum + product.base_price * (cart[product.id] || 0), 0)
   const hubNames = { grocery: 'Grocery Hub', medical: 'Medical Hub', shopping: 'Shopping Hub' }
   const descriptions = { grocery: 'Fresh produce, pantry staples, dairy, and everyday groceries.', medical: 'Pharmacy and health essentials stocked by your store.', shopping: 'Everyday products available from your store.' }
+  const medicineRows = products.filter((product) => /^MED-/i.test(product.sku || '')).length
+
+  const importMedicineDataset = async () => {
+    if (medicineRows >= 1000) { setError('The 1,000 medicine batches are already loaded.'); return }
+    setImportBusy(true); setError('')
+    try {
+      const fileResponse = await fetch(`${import.meta.env.BASE_URL}data/freshstock-1000-medicines-import.csv`)
+      if (!fileResponse.ok) throw new Error('Medicine dataset file could not be loaded.')
+      const form = new FormData()
+      form.append('file', new File([await fileResponse.blob()], 'freshstock-1000-medicines-import.csv', { type: 'text/csv' }))
+      const response = await fetch('/api/import-inventory-csv', { method: 'POST', credentials: 'include', body: form })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.detail || 'Medicine dataset import failed.')
+      await onImported(result)
+    } catch (cause) { setError(cause.message || 'Could not load the medicine database.') }
+    finally { setImportBusy(false) }
+  }
 
   const updateCart = (product, delta) => setCart((current) => {
     const next = Math.max(0, Math.min(product.stock, (current[product.id] || 0) + delta))
@@ -47,7 +65,8 @@ export default function Storefront({ hub, products, batches, formatCurrency, onP
 
   return <section className="space-y-5">
     <header className="overflow-hidden rounded-3xl border border-line bg-gradient-to-br from-[#fff6ee] via-[#fce8f0] to-[#eee2fa] p-6 shadow-card dark:from-[#49333e] dark:via-[#44303f] dark:to-[#3b304c] sm:p-8">
-      <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-[9px] font-bold uppercase tracking-[.2em] text-forest dark:text-accent">Storefront · {hubNames[hub]}</p><h2 className="mt-2 text-2xl font-semibold tracking-tight text-main sm:text-3xl">Shop {hub === 'grocery' ? 'fresh' : hub === 'medical' ? 'health' : 'everyday'} essentials</h2><p className="mt-2 max-w-xl text-xs leading-relaxed text-muted">{descriptions[hub]} Every purchase updates store stock and sales history.</p></div><div className="flex h-12 items-center gap-2 rounded-2xl border border-white/70 bg-white/65 px-4 text-sm font-semibold text-forest shadow-sm dark:border-white/10 dark:bg-black/10 dark:text-accent"><ShoppingBag size={17} />{count} in bag</div></div>
+      <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-[9px] font-bold uppercase tracking-[.2em] text-forest dark:text-accent">Storefront · {hubNames[hub]}</p><h2 className="mt-2 text-2xl font-semibold tracking-tight text-main sm:text-3xl">Shop {hub === 'grocery' ? 'fresh' : hub === 'medical' ? 'health' : 'everyday'} essentials</h2><p className="mt-2 max-w-xl text-xs leading-relaxed text-muted">{descriptions[hub]} Every purchase updates store stock and sales history.</p></div><div className="flex flex-wrap items-center gap-2">{hub === 'medical' && <button type="button" onClick={importMedicineDataset} disabled={importBusy || medicineRows >= 1000} className="inline-flex h-10 items-center gap-2 rounded-xl border border-forest/20 bg-white/70 px-3 text-[10px] font-semibold text-forest transition hover:bg-white disabled:opacity-60 dark:bg-white/5 dark:text-accent"><ShoppingBag size={14} />{importBusy ? 'Loading medicines…' : medicineRows >= 1000 ? 'Medicine database loaded' : 'Load 1,000 medicine batches'}</button>}<a href="#overview" className="inline-flex h-10 items-center rounded-xl border border-white/70 bg-white/65 px-3 text-[10px] font-semibold text-muted shadow-sm hover:text-main dark:border-white/10 dark:bg-black/10">Inventory dashboard</a><div className="flex h-10 items-center gap-2 rounded-xl border border-white/70 bg-white/65 px-3 text-xs font-semibold text-forest shadow-sm dark:border-white/10 dark:bg-black/10 dark:text-accent"><ShoppingBag size={15} />{count} in bag</div></div></div>
+      {hub === 'medical' && medicineRows < 1000 && <p className="mt-4 rounded-xl border border-amber-500/15 bg-amber-500/5 px-3 py-2.5 text-[10px] leading-relaxed text-muted">This workbook supplies printed expiry dates and forecast priors. It has no storage-temperature history, so imported records start at a provisional 20°C. Verify each medicine’s printed expiry and storage instructions before relying on the estimate.</p>}
     </header>
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="grid content-start gap-3 sm:grid-cols-2 2xl:grid-cols-3">

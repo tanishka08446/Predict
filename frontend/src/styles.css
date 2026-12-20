@@ -118,6 +118,27 @@ a { color: inherit; text-decoration: none; }
 }
 .dark .manager-art { opacity: .8; }
 #inventory { scroll-margin-top: 6rem; }
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "inventory" "watch" "manager" "forecast" "pulse";
+  gap: 1.5rem;
+  align-items: stretch;
+}
+.dashboard-grid > #inventory { grid-area: inventory; }
+.dashboard-grid > #storage { grid-area: watch; }
+.dashboard-grid > .manager-brief { grid-area: manager; min-width: 0; }
+.dashboard-grid > #forecast { grid-area: forecast; }
+.dashboard-grid > #hub-pulse { grid-area: pulse; }
+@media (min-width: 1280px) {
+  .dashboard-grid {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    grid-template-areas:
+      "inventory inventory inventory inventory inventory inventory inventory inventory watch watch watch watch"
+      "manager manager manager manager manager manager manager forecast forecast forecast forecast forecast"
+      "pulse pulse pulse pulse pulse pulse pulse pulse pulse pulse pulse pulse";
+  }
+}
 @media (max-width: 480px) {
   .manager-art { right: .25rem; width: 28%; opacity: .75; }
 }

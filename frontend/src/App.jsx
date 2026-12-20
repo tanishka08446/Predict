@@ -10,7 +10,8 @@ import ColdStorageSimulator from './ColdStorageSimulator.jsx'
 import PhotoEditor from './PhotoEditor.jsx'
 import StoreSettings from './StoreSettings.jsx'
 import { ProductImage } from './ProductImage.jsx'
-import { forecastState, makeChartData, preferredForecast, sellingDays } from './forecastView.js'
+import { expiryDistribution, forecastState, makeChartData, portfolioChartData, sellingDays } from './forecastView.js'
+import ExpiryExposure from './ExpiryExposure.jsx'
 import { useCurrency } from './context/CurrencyContext.jsx'
 import {
   Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Boxes, CalendarDays,
@@ -166,9 +167,12 @@ function InventoryDashboard({ user, onLogout, onUserChanged }) {
   const products = allProducts.filter((product) => hubForProduct(product) === activeHub)
   const hubProductIds = new Set(products.map((product) => product.id))
   const batches = allBatches.filter((batch) => hubProductIds.has(batch.product_id))
-  const selected = batches.find((batch) => batch.id === selectedId) || preferredForecast(batches)
+  const selected = batches.find((batch) => batch.id === selectedId)
   const selectedForecastState = forecastState(selected)
-  const chartData = useMemo(() => makeChartData(selected), [selected])
+  const chartData = useMemo(() => selected ? makeChartData(selected) : portfolioChartData(batches), [selected, batches])
+  const expiryBuckets = expiryDistribution(selected ? [selected] : batches)
+  const expiredUnits = expiryBuckets[0].units
+  const forecastableCount = batches.filter((batch) => forecastState(batch) === 'ready').length
   const categories = useMemo(() => ['All categories', ...new Set(batches.map((batch) => batch.category).filter(Boolean))], [batches])
   const productsForModal = products
   const selectHub = (hub) => {
@@ -396,15 +400,26 @@ function InventoryDashboard({ user, onLogout, onUserChanged }) {
           <section id="forecast" className="panel min-w-0 p-4 sm:p-5">
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
               <div>
-                <div className="flex items-center gap-2"><h2 className="text-[15px] font-semibold tracking-[-.025em] text-main">Sales & spoilage</h2><span className="inline-flex items-center gap-1 rounded-md bg-forest/10 px-2 py-1 text-[8px] font-bold uppercase tracking-[.1em] text-forest dark:text-accent"><Activity size={10} />Predictive view</span></div>
-                <p className="mt-1 text-[11px] text-muted">Plan sell-through before each batch expires.</p>
+                <h2 className="text-[15px] font-semibold tracking-[-.025em] text-main">Sales & spoilage</h2>
+                <p className="mt-1 text-[11px] text-muted">Inventory outlook for this hub</p>
               </div>
-              {selected && <label className="flex items-center gap-2 text-[10px] text-muted"><span>Batch</span><select aria-label="Forecast batch" value={selected.id} onChange={(event) => setSelectedId(Number(event.target.value))} className="control h-9 max-w-[230px] px-3 text-[10px]">{batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.product_name} · #{batch.id}</option>)}</select></label>}
+              <label className="flex items-center gap-2 text-[10px] text-muted"><span>Scope</span><select aria-label="Forecast scope" value={selected?.id ?? 'all'} onChange={(event) => setSelectedId(event.target.value === 'all' ? undefined : Number(event.target.value))} className="control h-9 max-w-[230px] px-3 text-[10px]"><option value="all">All batches</option>{batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.product_name} - #{batch.id}</option>)}</select></label>
             </div>
-            {selected && <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-muted"><span className="font-semibold text-main">{selected.product_name} · #{selected.id}</span><span className="inline-flex items-center gap-1"><Package size={11} />{number(selected.quantity)} units</span><span className="inline-flex items-center gap-1"><CalendarDays size={11} />AI expiry {formatDate(selected.predicted_expiry)}</span><span className="inline-flex items-center gap-1"><Truck size={11} />{sellingDays(selected)} selling days</span></div>}
-            {selectedForecastState === 'ready' && <div className="mb-3 grid grid-cols-2 gap-2"><div className="rounded-xl bg-subtle/70 p-3"><p className="text-[10px] text-muted">Expected sell-through</p><p className="mt-1 text-lg font-semibold text-main">{Math.round(sellThrough(selected))}%</p></div><div className="rounded-xl bg-subtle/70 p-3"><p className="text-[10px] text-muted">Units at risk by expiry</p><p className="mt-1 text-lg font-semibold text-main">{number(selected.waste_risk?.estimated_waste_units)}</p></div></div>}
-            <div className="h-[250px] w-full sm:h-[285px]"><Suspense fallback={<div className="grid h-full place-items-center text-xs text-muted">Loading forecast chart…</div>}><ForecastChart data={chartData} emptyState={selectedForecastState} /></Suspense></div>
-            <div className="mt-2 border-t border-line pt-3 text-[10px] leading-relaxed text-muted"><span className="inline-flex items-center gap-1.5"><ShieldCheck size={12} className="text-emerald-600 dark:text-emerald-400" />Forecasts allocate product demand to earlier-expiring batches first.</span><p className="mt-1">Estimates use recorded sales or an imported demand baseline. Longer forecasts are grouped weekly.</p></div>
+            {selected ? <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-muted">
+              <span className="font-semibold text-main">{selected.product_name} #{selected.id}</span>
+              <span className="inline-flex items-center gap-1"><Package size={11} />{number(selected.quantity)} units</span>
+              <span className="inline-flex items-center gap-1"><CalendarDays size={11} />AI expiry {formatDate(selected.predicted_expiry)}</span>
+              <span>{selectedForecastState === 'expired' ? 'Expired' : selectedForecastState === 'out' ? 'Out of stock' : sellingDays(selected) + ' selling days'}</span>
+            </div> : <div className="mb-3 grid grid-cols-2 gap-2">
+              <div className="rounded-xl bg-subtle/70 p-3"><p className="text-[10px] text-muted">Forecastable batches</p><p className="mt-1 text-lg font-semibold text-main">{number(forecastableCount)}</p></div>
+              <div className="rounded-xl bg-subtle/70 p-3"><p className="text-[10px] text-muted">Expired units</p><p className="mt-1 text-lg font-semibold text-main">{number(expiredUnits)}</p></div>
+            </div>}
+            {chartData.length ? <>
+              {selected && <div className="mb-3 grid grid-cols-2 gap-2"><div className="rounded-xl bg-subtle/70 p-3"><p className="text-[10px] text-muted">Expected sell-through</p><p className="mt-1 text-lg font-semibold text-main">{Math.round(sellThrough(selected))}%</p></div><div className="rounded-xl bg-subtle/70 p-3"><p className="text-[10px] text-muted">Units at risk by expiry</p><p className="mt-1 text-lg font-semibold text-main">{number(selected.waste_risk?.estimated_waste_units)}</p></div></div>}
+              <p className="mb-2 text-[11px] font-semibold text-main">Projected demand and remaining stock</p>
+              <div className="h-[250px] w-full sm:h-[285px]"><Suspense fallback={<div className="grid h-full place-items-center text-xs text-muted">Loading forecast chart...</div>}><ForecastChart data={chartData} /></Suspense></div>
+              <p className="mt-3 text-[10px] leading-relaxed text-muted">Forecasts include batches with a selling window and sales evidence. Demand goes to earlier-expiring batches first. Longer forecasts are grouped weekly.</p>
+            </> : <ExpiryExposure buckets={expiryBuckets} selected={Boolean(selected)} hasStock={expiryBuckets.some((bucket) => bucket.units > 0)} />}
           </section>
           </div>
         </section>}

@@ -43,3 +43,55 @@ export function makeChartData(batch, today = todayISO()) {
   }
   return points
 }
+
+// Portfolio forecasts include only batches with a selling window and demand
+// evidence. Keep the remainder of each batch when its selling window ends.
+export function portfolioChartData(batches, today = todayISO()) {
+  const ready = batches.filter((batch) => forecastState(batch, today) === 'ready')
+  if (!ready.length) return []
+  const dates = new Map()
+  let startingStock = 0
+  for (const batch of ready) {
+    let stock = Number(batch.quantity) || 0
+    startingStock += stock
+    for (const day of [...batch.waste_risk.daily_forecast].sort((a, b) => a.date.localeCompare(b.date))) {
+      if (day.date < today || day.date > batch.predicted_expiry || day.date > batch.printed_expiry) continue
+      const demand = Math.max(0, Number(day.predicted_units) || 0)
+      const sold = Math.min(stock, demand)
+      stock -= sold
+      const point = dates.get(day.date) || { demand: 0, sold: 0 }
+      point.demand += demand
+      point.sold += sold
+      dates.set(day.date, point)
+    }
+  }
+  let remaining = startingStock
+  const daily = [...dates].sort(([a], [b]) => a.localeCompare(b)).map(([date, point]) => {
+    remaining = Math.max(0, remaining - point.sold)
+    return { date, demand: point.demand, remaining, startingStock }
+  })
+  const period = daily.length > 45 ? 7 : 1
+  const points = []
+  for (let i = 0; i < daily.length; i += period) {
+    const group = daily.slice(i, i + period)
+    points.push({ date: group.at(-1).date, demand: Number(group.reduce((sum, point) => sum + point.demand, 0).toFixed(1)),
+      remaining: Number(group.at(-1).remaining.toFixed(1)), startingStock })
+  }
+  return points
+}
+
+export function expiryDistribution(batches, today = todayISO()) {
+  const buckets = [
+    { name: 'Expired', units: 0 }, { name: 'Today', units: 0 }, { name: '1–3 days', units: 0 },
+    { name: '4–7 days', units: 0 }, { name: '8–30 days', units: 0 }, { name: '31+ days', units: 0 },
+  ]
+  for (const batch of batches) {
+    if (batch.disposed || Number(batch.quantity) <= 0) continue
+    const expiry = [batch.predicted_expiry, batch.printed_expiry].filter(Boolean).sort()[0]
+    if (!expiry) continue
+    const days = Math.round((Date.parse(expiry) - Date.parse(today)) / DAY_MS)
+    const index = days < 0 ? 0 : days === 0 ? 1 : days <= 3 ? 2 : days <= 7 ? 3 : days <= 30 ? 4 : 5
+    buckets[index].units += Number(batch.quantity) || 0
+  }
+  return buckets
+}

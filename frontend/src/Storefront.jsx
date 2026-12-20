@@ -7,6 +7,7 @@ const hubTerms = {
 }
 
 export function hubForProduct(product) {
+  if (/^(MED|PHR)-/i.test(product.sku || '')) return 'medical'
   const text = `${product.category || ''} ${product.name || ''} ${product.sku || ''}`
   if (hubTerms.medical.test(text)) return 'medical'
   if (hubTerms.grocery.test(text)) return 'grocery'

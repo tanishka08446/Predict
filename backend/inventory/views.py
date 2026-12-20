@@ -1,8 +1,9 @@
-import csv, json, os, re, base64
+import csv, json, os, re, base64, secrets
 from datetime import date, datetime, timedelta
 from io import BytesIO, StringIO
 
 from django.db import transaction
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.http import HttpResponse
 from django.utils import timezone
@@ -18,6 +19,7 @@ from .models import ActivityLog, Batch, Product, SalesLog, StaffUser
 from .serializers import BatchSerializer, ProductSerializer, SalesLogSerializer
 from .ai_engine import MODEL_NAMES, calculate_waste_risk, predict_effective_expiry
 from .authentication import issue_access_token
+from .permissions import HasAccount
 
 def _sales(product_id):
     return list(SalesLog.objects.filter(product_id=product_id).order_by("date"))
@@ -49,7 +51,7 @@ def _dashboard():
         if at_risk:
             risk_value += value
             savings += units * p.base_price * (1 - discount / 100)
-        rows.append({"id": b.id, "product_id": p.id, "sku": p.sku, "product_name": p.name, "category": p.category,
+        rows.append({"id": b.id, "product_id": p.id, "sku": p.sku, "product_name": p.name, "category": p.category, "image_url": p.image_url,
             "base_price": float(p.base_price), "optimal_temp": p.optimal_temp, "quantity": b.quantity,
             "received_date": b.received_date.isoformat(), "printed_expiry": b.printed_expiry.isoformat(),
             "predicted_expiry": b.predicted_expiry.isoformat(), "current_temp": b.current_temp,
@@ -77,7 +79,7 @@ def _log(action, product, batch=None, delta=0, units=0, impact=0, details="", re
 @permission_classes([AllowAny])
 def health(request): return Response({"status": "ok"})
 
-def _public_user(user): return {"id": user.id, "email": user.email, "full_name": user.full_name}
+def _public_user(user): return {"id": user.id, "email": user.email, "full_name": user.full_name, "role": user.role}
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
@@ -85,9 +87,12 @@ def auth_register(request):
     name=str(request.data.get("full_name", "")).strip(); email=str(request.data.get("email", "")).strip().lower(); password=str(request.data.get("password", ""))
     invite=os.getenv("AUTH_INVITE_CODE", "demo-access" if os.getenv("APP_ENV", "development") != "production" else "")
     if not name or not email or len(password)<10: return Response({"detail":"Name, email, and a password of at least 10 characters are required."},status=422)
-    if invite and request.data.get("invite_code") != invite: return Response({"detail":"A valid store invite code is required."},status=403)
+    role = request.data.get("role", "customer")
+    if role not in ("staff", "customer"): return Response({"detail":"Invalid account role."},status=400)
+    if role == "staff" and (not invite or not secrets.compare_digest(str(request.data.get("invite_code") or ""), invite)):
+        return Response({"detail":"A valid store invite code is required."},status=403)
     if StaffUser.objects.filter(email=email).exists(): return Response({"detail":"An account with this email already exists."},status=409)
-    user=StaffUser.objects.create(email=email,full_name=name,password_hash=make_password(password))
+    user=StaffUser.objects.create(email=email,full_name=name,password_hash=make_password(password),role=role)
     return Response({"user":_public_user(user), "access_token":issue_access_token(user)},status=201)
 
 @api_view(["POST"])
@@ -95,6 +100,7 @@ def auth_register(request):
 def auth_login(request):
     user=StaffUser.objects.filter(email=str(request.data.get("email", "")).strip().lower(),is_active=True).first()
     if not user or not check_password(str(request.data.get("password", "")),user.password_hash): return Response({"detail":"Email or password is incorrect."},status=401)
+    if request.data.get("role") and request.data["role"] != user.role: return Response({"detail":"This account belongs to the other portal."},status=403)
     return Response({"user":_public_user(user), "access_token":issue_access_token(user)})
 
 @api_view(["GET"])
@@ -111,6 +117,43 @@ def auth_logout(request):
 
 @api_view(["GET"])
 def dashboard(request): return Response(_dashboard())
+
+@api_view(["GET"])
+@permission_classes([HasAccount])
+def catalog(request):
+    today = date.today()
+    batches = list(Batch.objects.filter(disposed=False, quantity__gt=0, predicted_expiry__gte=today,
+        printed_expiry__gte=today).order_by("predicted_expiry", "printed_expiry", "id")
+        .values("id", "product_id", "quantity", "printed_expiry", "predicted_expiry", "markdown_percent"))
+    ids = {b["product_id"] for b in batches}
+    return Response({"products": ProductSerializer(Product.objects.filter(id__in=ids).order_by("name"), many=True).data, "batches": batches})
+
+@api_view(["POST"])
+def simulate_temp(request):
+    zone = str(request.data.get("zone", "ALL")).upper()
+    terms = {"DAIRY": "dairy|milk|cheese|ghee|yogurt|fruit|vegetable|produce",
+             "PRODUCE": "fruit|vegetable|produce", "MEAT": "meat|fish|poultry|seafood", "PHARMA": "pharma|medicine|medical|health"}
+    if zone not in ("ALL", *terms): return Response({"detail":"Unknown storage zone."},status=400)
+    try:
+        offset = float(request.data.get("temp_offset", 0))
+        if not -2 <= offset <= 10: raise ValueError("Offset must be between -2 and 10°C.")
+    except (ValueError, TypeError) as exc: return Response({"detail":str(exc)},status=400)
+    with transaction.atomic():
+        for b in Batch.objects.filter(disposed=False, quantity__gt=0).select_related("product"):
+            p=b.product
+            if zone != "ALL" and not (re.search(terms[zone], f"{p.category} {p.name} {p.sku}", re.I) or (zone == "PHARMA" and p.sku.upper().startswith("MED-"))): continue
+            if b.baseline_temp is None: b.baseline_temp=b.current_temp
+            b.current_temp=round(b.baseline_temp + offset, 2)
+            _recalc(b,p); b.save(update_fields=["baseline_temp","current_temp","predicted_expiry","status"])
+    return Response(_dashboard())
+
+@api_view(["POST"])
+def reset_simulation(request):
+    with transaction.atomic():
+        for b in Batch.objects.filter(baseline_temp__isnull=False).select_related("product"):
+            b.current_temp=b.baseline_temp; b.baseline_temp=None
+            _recalc(b,b.product); b.save(update_fields=["baseline_temp","current_temp","predicted_expiry","status"])
+    return Response(_dashboard())
 
 @api_view(["GET", "POST"])
 def products(request):
@@ -192,23 +235,29 @@ def import_inventory_csv(request):
     try:
         rows=list(csv.DictReader(StringIO(upload.read(5*1024*1024+1).decode("utf-8-sig"))))
         created=0
+        existing_skus=set(Product.objects.values_list("sku", flat=True)) if request.data.get("skip_existing") == "1" else set()
         with transaction.atomic():
             for n,row in enumerate(rows,start=2):
                 data={str(k or "").strip().lower().replace(" ","_"):str(v or "").strip() for k,v in row.items()}
-                sku=data.get("sku","").upper(); name=data.get("product_name") or data.get("name")
+                sku=data.get("sku","").upper(); name=data.get("product_name") or data.get("product") or data.get("name")
                 if not sku or not name: raise ValueError(f"Row {n}: SKU and product_name are required.")
                 p=Product.objects.filter(sku=sku).first()
                 category=data.get("category") or "Uncategorized"
                 category_key=category.lower()
                 default_temp=4 if any(term in category_key for term in ("fruit", "vegetable", "dairy", "meat", "produce")) else 20
                 prior=float(data.get("daily_demand_prior") or data.get("daily_demand_forecast") or 0)
-                if not p: p=Product.objects.create(sku=sku,name=name,category=category,base_price=float(data["base_price"]),optimal_temp=float(data.get("optimal_temp") or default_temp),baseline_daily_demand=prior)
+                image = data.get("image_url") or data.get("product_image_url") or ""
+                from django.core.validators import URLValidator
+                if image: URLValidator(schemes=["http", "https"])(image)
+                if not p: p=Product.objects.create(sku=sku,name=name,category=category,base_price=float(data.get("base_price") or data.get("unit_price") or 0),optimal_temp=float(data.get("optimal_temp") or default_temp),baseline_daily_demand=prior,image_url=image)
                 elif prior > 0 and p.baseline_daily_demand <= 0: p.baseline_daily_demand=prior; p.save(update_fields=["baseline_daily_demand"])
+                if image and p.image_url != image: p.image_url=image; p.save(update_fields=["image_url"])
+                if sku in existing_skus: continue
                 expiry=date.fromisoformat(data["printed_expiry"]); received=date.fromisoformat(data.get("received_date") or min(date.today(), expiry).isoformat()); qty=int(data["quantity"]); temp=float(data.get("current_temp") or data.get("optimal_temp") or p.optimal_temp)
                 b=Batch.objects.create(product=p,quantity=qty,received_date=received,printed_expiry=expiry,predicted_expiry=expiry,current_temp=temp,status="healthy")
                 _recalc(b,p); b.save(update_fields=["predicted_expiry","status"]); _log("STOCK_ADDED",p,b,qty,qty,qty*p.base_price,"Imported from inventory CSV",request); created+=1
         return Response({"created_batches":created,"dashboard":_dashboard()})
-    except (UnicodeDecodeError, csv.Error, KeyError, ValueError, TypeError) as exc: return Response({"detail":str(exc)},status=422)
+    except (UnicodeDecodeError, csv.Error, KeyError, ValueError, TypeError, ValidationError) as exc: return Response({"detail":str(exc)},status=422)
 
 @api_view(["POST"])
 def clear_store(request):
@@ -223,22 +272,29 @@ def demo_store(request):
     return Response(_dashboard())
 
 @api_view(["GET", "POST"])
+@permission_classes([HasAccount])
 def sales(request):
     if request.method == "GET":
+        if request.user.role != "staff": return Response({"detail":"Staff access required."},status=403)
         days=max(1,min(365,int(request.query_params.get("days",30))))
         return Response(SalesLogSerializer(SalesLog.objects.filter(date__gte=date.today()-timedelta(days=days-1)).order_by("date"), many=True).data)
     try:
-        p=Product.objects.get(pk=request.data["product_id"]); units=int(request.data["units_sold"]); sold=date.fromisoformat(str(request.data.get("date") or date.today()))
+        p=Product.objects.get(pk=request.data["product_id"]); units=int(request.data["units_sold"]); sold=date.fromisoformat(str((request.data.get("date") if request.user.role == "staff" else None) or date.today()))
         if units < 1 or sold > date.today(): return Response({"detail":"Units must be positive and sale date cannot be in the future."}, status=422)
-        left=units
         with transaction.atomic():
-            for b in Batch.objects.filter(product=p, disposed=False, quantity__gt=0).order_by("predicted_expiry","printed_expiry","id"):
-                take=min(left,b.quantity); b.quantity-=take; b.save(update_fields=["quantity"]); left-=take
+            available=list(Batch.objects.select_for_update().filter(product=p, disposed=False, quantity__gt=0,
+                predicted_expiry__gte=date.today(), printed_expiry__gte=date.today()).order_by("predicted_expiry","printed_expiry","id"))
+            if sum(b.quantity for b in available) < units: return Response({"detail":"Not enough unexpired inventory for this sale."},status=409)
+            left=units
+            revenue=0
+            for b in available:
+                take=min(left,b.quantity); revenue += take * p.base_price * (1 - (b.markdown_percent or 0) / 100)
+                b.quantity-=take; b.save(update_fields=["quantity"]); left-=take
                 if not left: break
             if left: return Response({"detail":"Not enough on-hand inventory to record this sale."}, status=409)
             row=SalesLog.objects.create(product=p,units_sold=units,date=sold)
-            _log("SALE_RECORDED",p,delta=-units,units=units,impact=units*p.base_price,details="Sale recorded",request=request)
-        return Response(SalesLogSerializer(row).data,status=201)
+            _log("SALE_RECORDED",p,delta=-units,units=units,impact=revenue,details="Sale recorded",request=request)
+        return Response({**SalesLogSerializer(row).data, "total":round(revenue, 2)},status=201)
     except Product.DoesNotExist: return Response({"detail":"Product not found"},status=404)
     except (KeyError,ValueError,TypeError) as exc: return Response({"detail":str(exc)},status=422)
 

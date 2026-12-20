@@ -9,6 +9,7 @@ class Product(models.Model):
     # Optional forecast prior supplied by an inventory import. Real SalesLog
     # observations take precedence once they are available.
     baseline_daily_demand = models.FloatField(default=0)
+    image_url = models.URLField(max_length=1000, blank=True, default="")
     class Meta: db_table = "products"
     def __str__(self): return f"{self.sku} — {self.name}"
 
@@ -19,6 +20,7 @@ class Batch(models.Model):
     printed_expiry = models.DateField()
     predicted_expiry = models.DateField(db_index=True)
     current_temp = models.FloatField()
+    baseline_temp = models.FloatField(null=True, blank=True)
     markdown_percent = models.IntegerField(null=True, blank=True)
     disposed = models.BooleanField(default=False)
     status = models.CharField(max_length=24, db_index=True)
@@ -49,6 +51,7 @@ class ActivityLog(models.Model):
         ordering = ["-created_at", "-id"]
 
 class StaffUser(models.Model):
+    role = models.CharField(max_length=12, choices=[("staff", "Staff"), ("customer", "Customer")], default="staff")
     email = models.CharField(max_length=254, unique=True, db_index=True)
     full_name = models.CharField(max_length=120)
     password_hash = models.CharField(max_length=256)

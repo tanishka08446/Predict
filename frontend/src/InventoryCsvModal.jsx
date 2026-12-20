@@ -14,6 +14,7 @@ const HEADER_ALIASES = {
   current_temp: ['current_temp', 'storage_temperature', 'storage_temp'],
   received_date: ['received_date', 'date_received'],
   daily_demand_prior: ['daily_demand_prior', 'daily_demand_forecast', 'average_daily_sales', 'daily_demand'],
+  image_url: ['image_url', 'product_image_url', 'image'],
 }
 const normalizeHeader = (value) => String(value || '').trim().toLowerCase().replace(/[°]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')
 const csvCell = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`
@@ -44,7 +45,7 @@ async function toImportCsv(file) {
   const columns = Object.fromEntries(Object.entries(HEADER_ALIASES).map(([field, aliases]) => [field, sourceHeaders.findIndex((header) => aliases.includes(header))]))
   const missing = REQUIRED.filter((field) => columns[field] < 0)
   if (missing.length) throw new Error(`Missing required columns: ${missing.join(', ')}.`)
-  const fields = ['sku', 'product_name', 'category', 'base_price', 'optimal_temp', 'quantity', 'printed_expiry', 'current_temp', 'received_date', 'daily_demand_prior']
+  const fields = ['sku', 'product_name', 'category', 'base_price', 'optimal_temp', 'quantity', 'printed_expiry', 'current_temp', 'received_date', 'daily_demand_prior', 'image_url']
   const dataRows = rows.slice(1).filter((row) => row.some((cell) => String(cell ?? '').trim()))
   if (!dataRows.length) throw new Error('The inventory worksheet has no batch rows yet.')
   const csvRows = [fields, ...dataRows.map((row) => {

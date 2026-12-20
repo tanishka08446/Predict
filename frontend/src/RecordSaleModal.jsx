@@ -20,7 +20,9 @@ export default function RecordSaleModal({ products, onClose, onRecorded }) {
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.detail || 'Could not record this sale.')
-      await onRecorded(result)
+      const dashboardResponse = await fetch('/api/dashboard', { credentials: 'include' })
+      if (!dashboardResponse.ok) throw new Error('Sale recorded. Refresh the dashboard to see the latest stock.')
+      await onRecorded({ sale: result, dashboard: await dashboardResponse.json() })
     } catch (cause) {
       setError(cause.message || 'Could not record this sale. Please try again.')
     } finally {

@@ -4,6 +4,8 @@ from . import views
 urlpatterns = [
     path("health", views.health),
     path("auth/register", views.auth_register), path("auth/login", views.auth_login), path("auth/me", views.auth_me), path("auth/logout", views.auth_logout),
+    path("catalog", views.catalog),
+    path("simulate-temp", views.simulate_temp), path("reset-simulation", views.reset_simulation),
     path("dashboard", views.dashboard), path("batches", views.batches), path("batches/<int:batch_id>/markdown", views.batch_markdown),
     path("batches/<int:batch_id>/dispose", views.dispose_batch), path("products", views.products), path("products/<int:product_id>", views.product_detail),
     path("sales", views.sales), path("scan-label", views.scan_label), path("import-inventory-csv", views.import_inventory_csv),

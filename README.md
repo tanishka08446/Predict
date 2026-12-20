@@ -95,3 +95,13 @@ The import window includes all 1,000 rows from `Freshstock_1000_Mall_Products_Da
 The provided expiry-label archive contains 1,000 expiry-text/bounding-box annotations and image conditions, but its referenced `IMG_*.jpg` files are not included; the 60 packaged-food photos have different filenames and no product/date mapping. Its date strings validate label-date parsing, but it has no product identities or spoilage outcomes for shelf-life training. Product-specific expiry calibration needs records keyed by normalized product type with manufacture/receipt date, printed expiry, storage-temperature history, and observed quality or spoilage date.
 
 The dashboard’s **AI Engine Status & Explainability** panel lists the model components. Keep provider credentials in the backend environment; never add them to frontend variables.
+
+## Staff and shopper portals
+
+Choose **Staff / Salesman** or **Customer / Shopper** on the sign-in screen. Staff registration requires the configured `AUTH_INVITE_CODE`. Customers can register without a code. The GitHub Pages browser demo also offers guest shopping and uses `demo-access` for local staff registration.
+
+Staff can import Excel/CSV inventory or choose **Load 2,000-product image catalog**. The catalog is optional. Existing SKUs retain their stock and receive the supplied image URL. CSV columns can include `Product Image URL` or `image_url`. Product photos load lazily and use category fallbacks when unavailable.
+
+Customers see the storefront, department and deal filters, cart, and order action. Orders deduct unexpired stock in FEFO order through `POST /api/sales`. Staff-only endpoints require a staff account. Django migrations add account roles, product images, and temperature simulation baselines. Run `python manage.py migrate` when upgrading.
+
+GitHub Pages stores demo accounts and inventory in the current browser. Browser roles provide a demonstration only and cannot secure shared data. A shared store requires the Django API and a persistent database. Checkout records inventory sales and does not process payments or verify prescriptions. Integrate payment, fulfillment, and applicable pharmacy compliance controls before accepting real orders.

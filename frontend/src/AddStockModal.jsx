@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertCircle, LoaderCircle, PackagePlus, Search, X } from 'lucide-react'
+import { AlertCircle, LoaderCircle, PackagePlus, ScanLine, Search, X } from 'lucide-react'
 import { useCurrency } from './context/CurrencyContext.jsx'
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -16,6 +16,8 @@ export default function AddStockModal({ products, onClose, onCreated, defaultCat
   const [temperature, setTemperature] = useState(products[0]?.optimal_temp ?? defaultStorageTemp(defaultCategory))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [scanning, setScanning] = useState(false)
+  const [scanNote, setScanNote] = useState('')
   const [newProduct, setNewProduct] = useState(!products.length)
   const [productName, setProductName] = useState('')
   const [sku, setSku] = useState('')
@@ -24,6 +26,33 @@ export default function AddStockModal({ products, onClose, onCreated, defaultCat
   const [optimalTemp, setOptimalTemp] = useState(defaultStorageTemp(defaultCategory))
 
   const selectedProduct = productOptions.find((product) => String(product.id) === productId)
+
+  const scanLabel = async (file) => {
+    if (!file) return
+    setScanning(true); setError(''); setScanNote('')
+    try {
+      if (!file.type.startsWith('image/') || file.size > 10 * 1024 * 1024) throw new Error('Choose an image under 10 MB.')
+      let fields
+      if (window.__FRESHSTOCK_LOCAL_MODE__) {
+        const { readLabelInBrowser } = await import('./readLabelInBrowser.js')
+        fields = await readLabelInBrowser(file)
+      } else {
+        const form = new FormData(); form.append('file', file)
+        const response = await fetch('/api/scan-label', { method: 'POST', credentials: 'include', body: form })
+        fields = await response.json()
+        if (!response.ok) throw new Error(fields.detail || 'Label scan failed.')
+      }
+      const match = productOptions.find((p) => (fields.sku && p.sku.toLowerCase() === String(fields.sku).toLowerCase()) ||
+        (fields.product_name && p.name.toLowerCase() === String(fields.product_name).toLowerCase()))
+      if (match) { chooseProduct(String(match.id)) }
+      else if (fields.product_name) { setNewProduct(true); setProductId(''); setProductName(fields.product_name); setSku(fields.sku || '') }
+      if (fields.quantity) setQuantity(String(fields.quantity))
+      if (fields.printed_expiry) setExpiry(fields.printed_expiry)
+      if (fields.recommended_storage_temp != null && fields.recommended_storage_temp !== '') setTemperature(String(fields.recommended_storage_temp))
+      setScanNote('Label read. Review all fields and complete any missing details before saving.')
+    } catch (cause) { setError(cause.message || 'Could not read the label. Enter the details manually.') }
+    finally { setScanning(false) }
+  }
 
   const chooseProduct = (value) => {
     setNewProduct(false)
@@ -89,6 +118,14 @@ export default function AddStockModal({ products, onClose, onCreated, defaultCat
         <div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-forest/10 text-forest dark:text-accent"><PackagePlus size={19} /></span><div><h2 id="add-stock-title" className="text-base font-semibold text-main">Add stock</h2><p className="mt-0.5 text-[11px] text-muted">Enter the product and shipment details.</p></div></div>
         <button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose} disabled={busy}><X size={16} /></button>
       </header>
+      <div className="px-5 pt-4 sm:px-6">
+        <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-line bg-subtle/50 p-3 text-xs font-semibold text-forest dark:text-accent">
+          {scanning ? <LoaderCircle size={17} className="animate-spin"/> : <ScanLine size={17}/>}
+          <span>{scanning ? 'Reading label…' : 'Scan product label'}<span className="mt-0.5 block text-[10px] font-normal text-muted">Choose an image up to 10 MB. Review extracted details before saving.</span></span>
+          <input type="file" accept="image/*" disabled={scanning || busy} className="sr-only" onChange={(e) => { scanLabel(e.target.files?.[0]); e.target.value = '' }}/>
+        </label>
+        {scanNote && <p role="status" className="mt-2 text-xs text-muted">{scanNote}</p>}
+      </div>
 
       <div className="space-y-5 p-5 sm:p-6">
         <div className="flex items-center gap-3 text-[9px] font-semibold uppercase tracking-[.14em] text-muted"><span className="h-px flex-1 bg-line" />Batch details<span className="h-px flex-1 bg-line" /></div>

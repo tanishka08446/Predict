@@ -34,8 +34,8 @@ class ActivityLogAdmin(admin.ModelAdmin):
 
 @admin.register(StaffUser)
 class StaffUserAdmin(admin.ModelAdmin):
-    list_display = ("email", "full_name", "is_active", "created_at")
+    list_display = ("email", "full_name", "role", "is_active", "created_at")
     search_fields = ("email", "full_name")
-    list_filter = ("is_active",)
+    list_filter = ("role", "is_active")
     readonly_fields = ("password_hash", "created_at")
     def has_add_permission(self, request): return False

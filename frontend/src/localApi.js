@@ -1,5 +1,7 @@
 const STORE_KEY = 'freshstock-browser-store-v1'
 const USER_KEY = 'freshstock-browser-user-v1'
+const ACCOUNTS_KEY = 'freshstock-browser-accounts-v1'
+const passwordDigest = async (password) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password)))).map((byte) => byte.toString(16).padStart(2, '0')).join('')
 const DAY_MS = 86_400_000
 const localToday = () => {
   const now = new Date()
@@ -11,12 +13,6 @@ const safeJson = (value, fallback) => { try { return JSON.parse(value) ?? fallba
 const emptyStore = () => ({ products: [], batches: [], sales: [], history: [], nextProductId: 1, nextBatchId: 1, nextSaleId: 1, nextHistoryId: 1 })
 const readStore = () => {
   const store = safeJson(localStorage.getItem(STORE_KEY), emptyStore())
-  if (store.simulation || store.batches.some((batch) => Object.prototype.hasOwnProperty.call(batch, 'baseline_temp'))) {
-    if (store.simulation?.active) store.batches.forEach((batch) => { if (batch.baseline_temp != null) batch.current_temp = batch.baseline_temp })
-    store.batches.forEach((batch) => { delete batch.baseline_temp })
-    delete store.simulation
-    localStorage.setItem(STORE_KEY, JSON.stringify(store))
-  }
   return store
 }
 const saveStore = (store) => { localStorage.setItem(STORE_KEY, JSON.stringify(store)); window.dispatchEvent(new CustomEvent('freshstock-store-change')) }
@@ -68,7 +64,7 @@ function dashboard(store) {
     const predicted_expiry = effectiveExpiry(batch, product)
     const waste_risk = riskFor(store, product, { ...batch, predicted_expiry })
     const status = batch.disposed ? 'DISPOSED' : waste_risk.days_remaining <= 2 && waste_risk.is_at_risk ? 'CRITICAL' : waste_risk.is_at_risk ? 'AT_RISK' : 'HEALTHY'
-    return { ...batch, product_name: product.name, sku: product.sku, category: product.category, base_price: product.base_price, optimal_temp: product.optimal_temp, predicted_expiry, status, waste_risk }
+    return { ...batch, product_name: product.name, sku: product.sku, category: product.category, image_url: product.image_url || '', base_price: product.base_price, optimal_temp: product.optimal_temp, predicted_expiry, status, waste_risk }
   }).filter(Boolean).sort((a, b) => a.predicted_expiry.localeCompare(b.predicted_expiry) || a.id - b.id)
   const activeBatches = batches.filter((batch) => !batch.disposed && batch.quantity > 0)
   const atRisk = activeBatches.filter((batch) => ['AT_RISK', 'CRITICAL'].includes(batch.status))
@@ -107,21 +103,70 @@ async function routeLocalApi(input, init = {}) {
   const store = readStore()
 
   if (path === '/api/health') return jsonResponse({ status: 'ok', mode: 'browser-local' })
-  if (path === '/api/auth/me') return jsonResponse({ user: safeJson(localStorage.getItem(USER_KEY), { id: 'visitor', full_name: 'Demo Visitor', email: 'visitor@freshstock.local' }) })
+  const session = safeJson(localStorage.getItem(USER_KEY), null)
+  if (path === '/api/auth/me') return session ? jsonResponse({ user: { ...session, role: session.role || 'staff' } }) : errorResponse('Sign in to continue.', 401)
+  if (path === '/api/auth/guest' && method === 'POST') {
+    const user = { id: 'guest', full_name: 'Guest Shopper', email: 'guest@freshstock.local', role: 'customer' }
+    localStorage.setItem(USER_KEY, JSON.stringify(user)); return jsonResponse({ user })
+  }
   if (path === '/api/auth/login' || path === '/api/auth/register') {
     const body = await parseBody(request)
-    const user = { id: 'visitor', full_name: body.full_name || body.email?.split('@')[0] || 'Demo Visitor', email: body.email || 'visitor@freshstock.local' }
+    const role = body.role || 'customer'
+    if (!['staff', 'customer'].includes(role)) return errorResponse('Invalid role.')
+    const accounts = safeJson(localStorage.getItem(ACCOUNTS_KEY), [])
+    const email = String(body.email || '').trim().toLowerCase()
+    if (!email || !body.password) return errorResponse('Email and password are required.')
+    const hash = await passwordDigest(body.password)
+    let account = accounts.find((item) => item.email === email)
+    if (path.endsWith('register')) {
+      if (!body.full_name || body.password.length < 10) return errorResponse('Name and a password of at least 10 characters are required.')
+      if (role === 'staff' && body.invite_code !== 'demo-access') return errorResponse('A valid staff invite code is required.', 403)
+      if (account) return errorResponse('An account with this email already exists.', 409)
+      account = { id: crypto.randomUUID(), full_name: body.full_name, email, role, hash }
+      accounts.push(account); localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts))
+    } else if (!account || account.hash !== hash || account.role !== role) return errorResponse('Email, password, or portal is incorrect.', 401)
+    const { hash: _hash, ...user } = account
     localStorage.setItem(USER_KEY, JSON.stringify(user))
     return jsonResponse({ user }, path.endsWith('register') ? 201 : 200)
   }
   if (path === '/api/auth/logout' && method === 'POST') { localStorage.removeItem(USER_KEY); return jsonResponse({}, 200) }
+  if (!session) return errorResponse('Sign in to continue.', 401)
+  const role = session.role || 'staff'
+  if (role !== 'staff' && !(path === '/api/catalog' && method === 'GET') && !(path === '/api/sales' && method === 'POST')) return errorResponse('Staff access required.', 403)
+  if (path === '/api/catalog' && method === 'GET') {
+    const today = localToday()
+    const batches = store.batches.filter((b) => !b.disposed && b.quantity > 0 && b.printed_expiry >= today && effectiveExpiry(b, store.products.find((p) => p.id === b.product_id)) >= today)
+      .map((b) => ({ ...b, predicted_expiry: effectiveExpiry(b, store.products.find((p) => p.id === b.product_id)) }))
+      .sort((a, b) => a.predicted_expiry.localeCompare(b.predicted_expiry) || a.id - b.id)
+    const ids = new Set(batches.map((b) => b.product_id))
+    return jsonResponse({ products: store.products.filter((p) => ids.has(p.id)), batches })
+  }
   if (path === '/api/dashboard' && method === 'GET') return jsonResponse(dashboard(store))
+  if (path === '/api/simulate-temp' && method === 'POST') {
+    const body = await parseBody(request)
+    const zones = { DAIRY: /dairy|milk|cheese|ghee|yogurt|curd|paneer/i, PRODUCE: /fruit|vegetable|produce/i, MEAT: /meat|fish|poultry|seafood/i, PHARMA: /pharma|medicine|medical|health|^MED-/i }
+    const zone = String(body.zone || 'ALL').toUpperCase()
+    const offset = Number(body.temp_offset)
+    if ((zone !== 'ALL' && !zones[zone]) || !Number.isFinite(offset) || offset < -2 || offset > 10) return errorResponse('Invalid zone or temperature offset.')
+    const products = new Map(store.products.map((p) => [p.id, p]))
+    for (const b of store.batches) {
+      const p = products.get(b.product_id)
+      if (!p || b.disposed || b.quantity <= 0 || (zone !== 'ALL' && !zones[zone].test(`${p.sku} ${p.category} ${p.name}`))) continue
+      b.baseline_temp ??= b.current_temp
+      b.current_temp = Math.round((b.baseline_temp + offset) * 100) / 100
+    }
+    saveStore(store); return jsonResponse(dashboard(store))
+  }
+  if (path === '/api/reset-simulation' && method === 'POST') {
+    for (const b of store.batches) if (b.baseline_temp != null) { b.current_temp = b.baseline_temp; delete b.baseline_temp }
+    saveStore(store); return jsonResponse(dashboard(store))
+  }
   if (path === '/api/products' && method === 'GET') return jsonResponse(store.products)
   if (path === '/api/products' && method === 'POST') {
     const body = await parseBody(request)
     if (!body.name || !body.sku) return errorResponse('Product name and SKU are required.')
     if (store.products.some((item) => item.sku.toLowerCase() === String(body.sku).toLowerCase())) return errorResponse('That SKU already exists.')
-    const product = { id: store.nextProductId++, sku: String(body.sku).trim(), name: String(body.name).trim(), category: body.category || 'Grocery', base_price: Number(body.base_price) || 0, optimal_temp: Number(body.optimal_temp) || 4, baseline_daily_demand: Number(body.baseline_daily_demand) || 0 }
+    const product = { id: store.nextProductId++, sku: String(body.sku).trim(), name: String(body.name).trim(), category: body.category || 'Grocery', base_price: Number(body.base_price) || 0, optimal_temp: Number(body.optimal_temp) || 4, baseline_daily_demand: Number(body.baseline_daily_demand) || 0, image_url: body.image_url || '' }
     store.products.push(product); saveStore(store); return jsonResponse(product, 201)
   }
   if (path === '/api/batches' && method === 'GET') return jsonResponse(dashboard(store).batches)
@@ -160,14 +205,14 @@ async function routeLocalApi(input, init = {}) {
     const product = store.products.find((item) => item.id === Number(body.product_id))
     const units_sold = Number(body.units_sold)
     if (!product || !Number.isInteger(units_sold) || units_sold < 1) return errorResponse('Choose a product and enter a whole number of units.')
-    const available = store.batches.filter((item) => item.product_id === product.id && !item.disposed && item.quantity > 0).sort((a, b) => effectiveExpiry(a, product).localeCompare(effectiveExpiry(b, product)))
+    const available = store.batches.filter((item) => item.product_id === product.id && !item.disposed && item.quantity > 0 && item.printed_expiry >= localToday() && effectiveExpiry(item, product) >= localToday()).sort((a, b) => effectiveExpiry(a, product).localeCompare(effectiveExpiry(b, product)))
     const on_hand = available.reduce((sum, item) => sum + item.quantity, 0)
     if (units_sold > on_hand) return errorResponse(`Only ${on_hand} units are available.`)
-    let remaining = units_sold
-    for (const batch of available) { const used = Math.min(batch.quantity, remaining); batch.quantity -= used; remaining -= used; if (!remaining) break }
+    let remaining = units_sold; let total = 0
+    for (const batch of available) { const used = Math.min(batch.quantity, remaining); total += used * product.base_price * (1 - (batch.markdown_percent || 0) / 100); batch.quantity -= used; remaining -= used; if (!remaining) break }
     const sale = { id: store.nextSaleId++, product_id: product.id, units_sold, date: localToday() }; store.sales.push(sale)
-    record(store, 'SALE_RECORDED', product, null, -units_sold, `${units_sold} units sold; stock allocated by FEFO.`, units_sold * product.base_price)
-    saveStore(store); return jsonResponse({ ...sale, dashboard: dashboard(store) }, 201)
+    record(store, 'SALE_RECORDED', product, null, -units_sold, `${units_sold} units sold; stock allocated by FEFO.`, total)
+    saveStore(store); return jsonResponse(role === 'staff' ? { ...sale, total, dashboard: dashboard(store) } : { ...sale, total }, 201)
   }
   if (path === '/api/store/clear' && method === 'POST') {
     const body = await parseBody(request); if (body.confirm !== 'CLEAR ALL DATA') return errorResponse('Type the confirmation phrase to clear this store.')
@@ -190,19 +235,22 @@ async function routeLocalApi(input, init = {}) {
   }
   if (path === '/api/import-inventory-csv' && method === 'POST') {
     const form = await request.formData(); const file = form.get('file'); if (!file) return errorResponse('Choose a CSV file first.')
+    const existingSkus = new Set(form.get('skip_existing') === '1' ? store.products.map((p) => p.sku.toUpperCase()) : [])
     const lines = (await file.text()).replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean)
     const parseLine = (line) => { const cells = []; let value = ''; let quoted = false; for (let i=0;i<line.length;i++) { const c=line[i]; if (c==='"' && line[i+1]==='"' && quoted) { value+='"'; i++ } else if (c==='"') quoted=!quoted; else if (c===',' && !quoted) { cells.push(value.trim()); value='' } else value+=c } cells.push(value.trim()); return cells }
-    const headers = (parseLine(lines.shift() || '')).map((x) => x.toLowerCase()); let imported_batches = 0
-    for (const line of lines) { const row = Object.fromEntries(parseLine(line).map((value,index)=>[headers[index],value])); if (!row.sku || !row.product_name || row.quantity === '' || !row.printed_expiry) continue
+    const headers = (parseLine(lines.shift() || '')).map((x) => x.toLowerCase().replace(/\s+/g, '_')); let imported_batches = 0
+    for (const line of lines) { const row = Object.fromEntries(parseLine(line).map((value,index)=>[headers[index],value])); row.product_name ||= row.product || row.name; row.base_price ||= row.unit_price; row.image_url ||= row.product_image_url; if (!row.sku || !row.product_name || row.quantity === '' || !row.printed_expiry) continue
       const category = row.category || 'Grocery'
       const defaultTemp = /fruit|vegetable|dairy|meat|produce/i.test(category) ? 4 : 20
       const prior = Number(row.daily_demand_prior || row.daily_demand_forecast) || 0
-      let product = store.products.find((item)=>item.sku.toLowerCase()===row.sku.toLowerCase()); if (!product) { product={id:store.nextProductId++,sku:row.sku,name:row.product_name,category,base_price:Number(row.base_price)||0,optimal_temp:Number(row.optimal_temp)||defaultTemp,baseline_daily_demand:prior}; store.products.push(product) }
+      let product = store.products.find((item)=>item.sku.toLowerCase()===row.sku.toLowerCase()); if (!product) { product={id:store.nextProductId++,sku:row.sku,name:row.product_name,category,base_price:Number(row.base_price)||0,optimal_temp:Number(row.optimal_temp)||defaultTemp,baseline_daily_demand:prior,image_url:row.image_url || ''}; store.products.push(product) }
       else if (prior > 0 && !(Number(product.baseline_daily_demand) > 0)) product.baseline_daily_demand=prior
+      if (/^https?:\/\//i.test(row.image_url || '')) product.image_url = row.image_url
+      if (existingSkus.has(row.sku.toUpperCase())) continue
       const printedExpiry = row.printed_expiry
       const receivedDate = row.received_date || (printedExpiry < localToday() ? printedExpiry : localToday())
       const batch={id:store.nextBatchId++,product_id:product.id,quantity:Number(row.quantity),received_date:receivedDate,printed_expiry:printedExpiry,current_temp:Number(row.current_temp || row.optimal_temp || product.optimal_temp),markdown_percent:null,disposed:false}; store.batches.push(batch); record(store,'STOCK_ADDED',product,batch,batch.quantity,`${batch.quantity} units imported from CSV.`); imported_batches++ }
-    if (!imported_batches) return errorResponse('No valid inventory rows were found.')
+    if (!imported_batches && !existingSkus.size) return errorResponse('No valid inventory rows were found.')
     saveStore(store); return jsonResponse({ imported_batches, dashboard: dashboard(store) })
   }
   if (path === '/api/scan-label' && method === 'POST') {

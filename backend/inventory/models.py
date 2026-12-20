@@ -21,6 +21,7 @@ class Product(models.Model):
     # Optional forecast prior supplied by an inventory import. Real SalesLog
     # observations take precedence once they are available.
     baseline_daily_demand = models.FloatField(default=0)
+    dispensing_class = models.CharField(max_length=3, choices=[("OTC", "OTC"), ("Rx", "Rx")], blank=True, default="")
     image_url = models.URLField(max_length=500, blank=True, default="")
     photo_data = models.TextField(blank=True, default="")
     class Meta:
@@ -80,3 +81,16 @@ class StaffUser(models.Model):
     class Meta:
         db_table = "users"
         constraints = [models.UniqueConstraint(fields=["email", "role"], name="unique_email_portal")]
+
+class PickupOrder(models.Model):
+    store = models.ForeignKey(Store, on_delete=models.PROTECT, related_name="pickup_orders")
+    customer = models.ForeignKey(StaffUser, on_delete=models.PROTECT, related_name="pickup_orders")
+    code = models.CharField(max_length=12, unique=True)
+    request_key = models.UUIDField(unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    status = models.CharField(max_length=12, default="HELD", db_index=True)
+    # Snapshot prices and exact batch allocations for release and collection.
+    items = models.JSONField(default=list)
+    total = models.FloatField(default=0)
+    savings = models.FloatField(default=0)

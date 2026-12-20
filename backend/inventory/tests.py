@@ -23,6 +23,8 @@ class PortalTests(APITestCase):
         self.assertEqual(self.client.get("/api/dashboard").status_code, 403)
         self.assertEqual(self.client.post("/api/batches", {}).status_code, 403)
         self.assertEqual(self.client.get("/api/catalog").data["products"][0]["image_url"], self.product.image_url)
+        self.assertEqual(self.client.post("/api/sales", {"product_id": self.product.id, "units_sold": 3}).status_code, 403)
+        self.client.force_authenticate(user=self.staff)
         self.assertEqual(self.client.post("/api/sales", {"product_id": self.product.id, "units_sold": 8}).status_code, 409)
         self.early.refresh_from_db()
         self.assertEqual(self.early.quantity, 2)

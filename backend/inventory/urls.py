@@ -1,10 +1,12 @@
 from django.urls import path
 from . import views
+from . import pickup
 
 urlpatterns = [
     path("health", views.health),
     path("auth/register", views.auth_register), path("auth/login", views.auth_login), path("auth/me", views.auth_me), path("auth/logout", views.auth_logout),
     path("catalog", views.catalog),
+    path("pickup-orders", pickup.pickup_orders), path("pickup-orders/<str:code>/collect", pickup.collect_pickup),
     path("stores", views.stores), path("store/settings", views.store_settings), path("store/invite", views.store_invite),
     path("store/select", views.select_store), path("products/<int:product_id>/photo", views.product_photo),
     path("store/join", views.join_store),

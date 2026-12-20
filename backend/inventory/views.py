@@ -48,6 +48,8 @@ def _recalc(batch, product, history=None):
     return risk
 
 def _dashboard(store):
+    from .pickup import expire_holds
+    expire_holds(store)
     products = list(Product.objects.filter(store=store).order_by("name"))
     batches = list(Batch.objects.filter(product__store=store, disposed=False).select_related("product").order_by("predicted_expiry", "printed_expiry", "id"))
     sales = {p.id: _sales(p.id) for p in products}
@@ -222,6 +224,8 @@ def create_store(request):
 @api_view(["GET"])
 @permission_classes([HasAccount])
 def catalog(request):
+    from .pickup import expire_holds
+    expire_holds(request.user.store)
     today = date.today()
     batches = list(Batch.objects.filter(product__store=request.user.store, disposed=False, quantity__gt=0, predicted_expiry__gte=today,
         printed_expiry__gte=today).order_by("predicted_expiry", "printed_expiry", "id")
@@ -394,10 +398,11 @@ def import_inventory_csv(request):
                 default_temp=4 if any(term in category_key for term in ("fruit", "vegetable", "dairy", "meat", "produce")) else 20
                 prior=float(data.get("daily_demand_prior") or data.get("daily_demand_forecast") or 0)
                 image = data.get("image_url") or data.get("product_image_url") or ""
+                dispensing = {"otc": "OTC", "rx": "Rx"}.get((data.get("dispensing_class") or "").lower(), "")
                 if len(image) > 500: raise ValueError(f"Row {n}: Image URL exceeds 500 characters.")
                 from django.core.validators import URLValidator
                 if image: URLValidator(schemes=["http", "https"])(image)
-                if not p: p=Product.objects.create(store=request.user.store, sku=sku,name=name,category=category,base_price=float(data.get("base_price") or data.get("unit_price") or 0),optimal_temp=float(data.get("optimal_temp") or default_temp),baseline_daily_demand=prior,image_url=image or resolve_image(name, category))
+                if not p: p=Product.objects.create(store=request.user.store, sku=sku,name=name,category=category,base_price=float(data.get("base_price") or data.get("unit_price") or 0),optimal_temp=float(data.get("optimal_temp") or default_temp),baseline_daily_demand=prior,dispensing_class=dispensing,image_url=image or resolve_image(name, category))
                 elif prior > 0 and p.baseline_daily_demand <= 0: p.baseline_daily_demand=prior; p.save(update_fields=["baseline_daily_demand"])
                 if image and (p.image_url != image or p.photo_data): p.image_url=image; p.photo_data=""; p.save(update_fields=["image_url","photo_data"])
                 elif not p.image_url and not p.photo_data:
@@ -424,6 +429,9 @@ def demo_store(request):
 @api_view(["GET", "POST"])
 @permission_classes([HasAccount])
 def sales(request):
+    from .pickup import expire_holds
+    expire_holds(request.user.store)
+    if request.user.role != "staff": return Response({"detail": "Use pickup reservations to place a customer order."}, status=403)
     if request.method == "GET":
         if request.user.role != "staff": return Response({"detail":"Staff access required."},status=403)
         days=max(1,min(365,int(request.query_params.get("days",30))))

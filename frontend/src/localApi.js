@@ -1,4 +1,5 @@
 import { resolveImage } from './imageCatalog.js'
+import { localPickup, releaseLocalHolds } from './localPickup.js'
 
 const STORE_KEY = 'freshstock-browser-store-v1'
 const USER_KEY = 'freshstock-browser-user-v1'
@@ -182,6 +183,9 @@ async function routeLocalApi(input, init = {}) {
   if (path === '/api/auth/logout' && method === 'POST') { localStorage.removeItem(USER_KEY); return jsonResponse({}, 200) }
   if (!session) return errorResponse('Sign in to continue.', 401)
   const role = session.role || 'staff'
+  if (['/api/catalog', '/api/dashboard', '/api/sales', '/api/pickup-orders'].includes(path)) releaseLocalHolds(store, saveStore, record)
+  if (path === '/api/pickup-orders') return localPickup({ path, method, request, store, session, saveStore, record,
+    effectiveExpiry, today: localToday, json: jsonResponse, error: errorResponse })
   const updateSession = (next) => {
     localStorage.setItem(USER_KEY, JSON.stringify(next))
     const accounts = safeJson(localStorage.getItem(ACCOUNTS_KEY), [])
@@ -199,7 +203,7 @@ async function routeLocalApi(input, init = {}) {
     const user = { ...session, store: publicStore(selected), stores: (role === 'customer' ? stores : session.stores || [defaultStore]).map(publicStore) }
     updateSession(user); return jsonResponse({ user })
   }
-  if (role !== 'staff' && !(path === '/api/catalog' && method === 'GET') && !(path === '/api/sales' && method === 'POST')) return errorResponse('Staff access required.', 403)
+  if (role !== 'staff' && !(path === '/api/catalog' && method === 'GET')) return errorResponse('Staff access required.', 403)
   if (path === '/api/store/settings') {
     const selected = stores.find((item) => item.slug === (session.store?.slug || 'default'))
     if (!selected) return errorResponse('Store not found.', 404)
@@ -285,7 +289,7 @@ async function routeLocalApi(input, init = {}) {
     const body = await parseBody(request)
     if (!body.name || !body.sku) return errorResponse('Product name and SKU are required.')
     if (store.products.some((item) => item.sku.toLowerCase() === String(body.sku).toLowerCase())) return errorResponse('That SKU already exists.')
-    const product = { id: store.nextProductId++, sku: String(body.sku).trim(), name: String(body.name).trim(), category: body.category || 'Grocery', base_price: Number(body.base_price) || 0, optimal_temp: Number(body.optimal_temp) || 4, baseline_daily_demand: Number(body.baseline_daily_demand) || 0, image_url: body.image_url || resolveImage(body.name, body.category) }
+    const product = { id: store.nextProductId++, sku: String(body.sku).trim(), name: String(body.name).trim(), category: body.category || 'Grocery', base_price: Number(body.base_price) || 0, optimal_temp: Number(body.optimal_temp) || 4, baseline_daily_demand: Number(body.baseline_daily_demand) || 0, dispensing_class: ['OTC', 'Rx'].includes(body.dispensing_class) ? body.dispensing_class : '', image_url: body.image_url || resolveImage(body.name, body.category) }
     store.products.push(product); saveStore(store); return jsonResponse(product, 201)
   }
   if (path === '/api/batches' && method === 'GET') return jsonResponse(dashboard(store).batches)
@@ -372,7 +376,7 @@ async function routeLocalApi(input, init = {}) {
       const category = row.category || 'Grocery'
       const defaultTemp = /fruit|vegetable|dairy|meat|produce/i.test(category) ? 4 : 20
       const prior = Number(row.daily_demand_prior || row.daily_demand_forecast) || 0
-      let product = store.products.find((item)=>item.sku.toLowerCase()===row.sku.toLowerCase()); if (!product) { product={id:store.nextProductId++,sku:row.sku,name:row.product_name,category,base_price:Number(row.base_price)||0,optimal_temp:Number(row.optimal_temp)||defaultTemp,baseline_daily_demand:prior,image_url:/^https?:\/\//i.test(row.image_url || '') ? row.image_url : resolveImage(row.product_name, category)}; store.products.push(product) }
+      let product = store.products.find((item)=>item.sku.toLowerCase()===row.sku.toLowerCase()); if (!product) { product={id:store.nextProductId++,sku:row.sku,name:row.product_name,category,base_price:Number(row.base_price)||0,optimal_temp:Number(row.optimal_temp)||defaultTemp,baseline_daily_demand:prior,dispensing_class:({otc:'OTC',rx:'Rx'})[String(row.dispensing_class || '').toLowerCase()] || '',image_url:/^https?:\/\//i.test(row.image_url || '') ? row.image_url : resolveImage(row.product_name, category)}; store.products.push(product) }
       else if (prior > 0 && !(Number(product.baseline_daily_demand) > 0)) product.baseline_daily_demand=prior
       if (/^https?:\/\//i.test(row.image_url || '')) product.image_url = row.image_url
       if (!product.image_url) product.image_url = resolveImage(row.product_name, category)

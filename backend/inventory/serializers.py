@@ -8,7 +8,7 @@ class StoreSerializer(serializers.ModelSerializer):
         read_only_fields = ("id", "slug")
 
 class ProductSerializer(serializers.ModelSerializer):
-    class Meta: model = Product; fields = ("id", "sku", "name", "category", "base_price", "optimal_temp", "baseline_daily_demand", "image_url")
+    class Meta: model = Product; fields = ("id", "sku", "name", "category", "base_price", "optimal_temp", "baseline_daily_demand", "image_url", "dispensing_class")
     def to_representation(self, instance):
         from .image_catalog import resolve_image
         data = super().to_representation(instance)

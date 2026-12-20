@@ -97,6 +97,31 @@ a { color: inherit; text-decoration: none; }
 .ai-panel { background: var(--ai-surface); }
 .onboarding-panel { background: var(--ai-surface); }
 
+.manager-banner {
+  background-color: #edf1df;
+  background-image: radial-gradient(ellipse at 95% 95%, rgba(183, 207, 151, .55), transparent 45%),
+    linear-gradient(115deg, #faf5e7 5%, #e7efdc 95%);
+  border-bottom: 1px solid rgb(var(--color-line));
+}
+.manager-art {
+  position: absolute;
+  right: 1.25rem;
+  bottom: .15rem;
+  width: min(30%, 210px);
+  height: auto;
+  pointer-events: none;
+}
+.dark .manager-banner {
+  background-color: #303d2a;
+  background-image: radial-gradient(ellipse at 95% 95%, rgba(112, 151, 90, .25), transparent 45%),
+    linear-gradient(115deg, #3b352b, #293d2c);
+}
+.dark .manager-art { opacity: .8; }
+#inventory { scroll-margin-top: 6rem; }
+@media (max-width: 480px) {
+  .manager-art { right: .25rem; width: 28%; opacity: .75; }
+}
+
 ::selection { background: #f3bfda; color: #683048; }
 
 .market-hero {

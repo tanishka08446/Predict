@@ -6,8 +6,8 @@ export default {
     extend: {
       colors: {
         ink: '#302a30',
-        forest: '#974466',
-        'forest-dark': '#78324f',
+        forest: '#3F6A3B',
+        'forest-dark': '#30532d',
         mint: '#c9ebd9',
         accent: 'rgb(var(--color-accent) / <alpha-value>)',
         main: 'rgb(var(--color-main) / <alpha-value>)',

@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowRight, Leaf, LockKeyhole, Mail, ShieldCheck, ShoppingBag, Store, Eye, EyeOff } from 'lucide-react'
 
 export default function AuthScreen({ onAuthenticated }) {
   const [role, setRole] = useState('customer')
   const [mode, setMode] = useState('login')
-  const [form, setForm] = useState({ full_name: '', email: '', password: '', invite_code: '' })
+  const [form, setForm] = useState({ full_name: '', email: '', password: '', invite_code: '', store_name: '', store_type: 'general', currency: 'INR', logo_url: '', store_slug: '' })
+  const [stores, setStores] = useState([])
+  const [staffSetup, setStaffSetup] = useState('create')
+  useEffect(() => { fetch('/api/stores').then((r) => r.ok ? r.json() : []).then(setStores).catch(() => {}) }, [])
   const [visible, setVisible] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -16,7 +19,7 @@ export default function AuthScreen({ onAuthenticated }) {
     try {
       const response = await fetch('/api/auth/' + (guest ? 'guest' : mode), {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, role }),
+        body: JSON.stringify({ ...form, role, store_slug: role === 'staff' && staffSetup === 'create' ? '' : form.store_slug }),
       })
       const result = await response.json()
       if (!response.ok) {
@@ -44,7 +47,17 @@ export default function AuthScreen({ onAuthenticated }) {
         <form onSubmit={authenticate} className="space-y-4">
           {mode === 'register' && <label className="block text-xs font-semibold">Full name<input required value={form.full_name} onChange={change('full_name')} className="control mt-1.5 h-11 w-full px-3"/></label>}
           <label className="block text-xs font-semibold">Email<span className="relative mt-1.5 block"><Mail className="absolute left-3 top-3 text-muted" size={16}/><input type="email" required autoComplete="email" value={form.email} onChange={change('email')} className="control h-11 w-full pl-10 pr-3"/></span></label>
-          {mode === 'register' && role === 'staff' && <label className="block text-xs font-semibold">Staff invite code<input required value={form.invite_code} onChange={change('invite_code')} className="control mt-1.5 h-11 w-full px-3"/>{window.__FRESHSTOCK_LOCAL_MODE__ && <span className="mt-1 block text-muted">Demo code: demo-access</span>}</label>}
+          {mode === 'register' && role === 'staff' && <>
+            <div className="grid grid-cols-2 gap-2">{['create','join'].map((v) => <button key={v} type="button" onClick={() => { setStaffSetup(v); setForm({ ...form, store_slug: '' }) }} className={`rounded-xl border p-2.5 text-xs font-semibold ${staffSetup === v ? 'border-forest bg-forest/10 text-forest dark:text-accent' : 'border-line text-muted'}`}>{v === 'create' ? 'Create store' : 'Join store'}</button>)}</div>
+            {staffSetup === 'create' && <>
+              <label className="block text-xs font-semibold">Company / store name<input required maxLength={120} value={form.store_name} onChange={change('store_name')} className="control mt-1.5 h-11 w-full px-3"/></label>
+              <div className="grid grid-cols-2 gap-3"><label className="text-xs font-semibold">Store type<select value={form.store_type} onChange={change('store_type')} className="control mt-1.5 h-11 w-full px-3">{['general','grocery','pharmacy','bakery'].map((t) => <option key={t} value={t}>{t[0].toUpperCase()+t.slice(1)}</option>)}</select></label>
+              <label className="text-xs font-semibold">Currency<select value={form.currency} onChange={change('currency')} className="control mt-1.5 h-11 w-full px-3">{['INR','USD','EUR','GBP','JPY','AED'].map((c) => <option key={c}>{c}</option>)}</select></label></div>
+              <label className="block text-xs font-semibold">Logo URL (optional)<input type="url" value={form.logo_url} onChange={change('logo_url')} className="control mt-1.5 h-11 w-full px-3"/></label>
+            </>}
+          </>}
+          {mode === 'register' && (role === 'customer' || staffSetup === 'join') && <label className="block text-xs font-semibold">Store<select required={role === 'staff'} value={form.store_slug} onChange={change('store_slug')} className="control mt-1.5 h-11 w-full px-3"><option value="">{role === 'staff' ? 'Choose a store' : 'Main Store (default)'}</option>{stores.map((s) => <option key={s.slug} value={s.slug}>{s.name}</option>)}</select></label>}
+          {mode === 'register' && role === 'staff' && <label className="block text-xs font-semibold">{staffSetup === 'create' ? 'Store creation code' : 'Store invitation code'}<input required value={form.invite_code} onChange={change('invite_code')} className="control mt-1.5 h-11 w-full px-3"/>{window.__FRESHSTOCK_LOCAL_MODE__ && staffSetup === 'create' && <span className="mt-1 block text-muted">Demo code: demo-access</span>}</label>}
           <label className="block text-xs font-semibold">Password<span className="relative mt-1.5 block"><LockKeyhole className="absolute left-3 top-3 text-muted" size={16}/><input required minLength={mode === 'register' ? 10 : 1} type={visible ? 'text' : 'password'} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} value={form.password} onChange={change('password')} className="control h-11 w-full pl-10 pr-10"/><button type="button" aria-label="Toggle password visibility" onClick={() => setVisible(!visible)} className="absolute right-3 top-3 text-muted">{visible ? <EyeOff size={16}/> : <Eye size={16}/>}</button></span>{mode === 'register' && <span className="mt-1 block text-muted">At least 10 characters</span>}</label>
           {error && <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">{error}</p>}
           {suggestedRole && <button type="button" onClick={() => { setRole(suggestedRole); setMode('login'); setError(''); setSuggestedRole('') }} className="text-xs font-semibold text-forest underline dark:text-accent">Switch to {suggestedRole === 'staff' ? 'Staff' : 'Customer'} sign in</button>}

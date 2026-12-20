@@ -2,13 +2,15 @@ from datetime import date, timedelta
 from unittest.mock import patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APITestCase
-from .models import Batch, Product, StaffUser
+from .models import Batch, Product, StaffUser, Store
 
 class PortalTests(APITestCase):
     def setUp(self):
-        self.staff = StaffUser.objects.create(email="staff@example.com", full_name="Staff", role="staff")
-        self.customer = StaffUser.objects.create(email="customer@example.com", full_name="Customer", role="customer")
-        self.product = Product.objects.create(sku="FRU-1", name="Apple", category="Fruits", base_price=100, optimal_temp=4,
+        self.store = Store.objects.get(slug="default")
+        self.staff = StaffUser.objects.create(store=self.store, email="staff@example.com", full_name="Staff", role="staff")
+        self.staff.stores.add(self.store)
+        self.customer = StaffUser.objects.create(store=self.store, email="customer@example.com", full_name="Customer", role="customer")
+        self.product = Product.objects.create(store=self.store, sku="FRU-1", name="Apple", category="Fruits", base_price=100, optimal_temp=4,
             image_url="https://example.com/apple.jpg")
         today = date.today()
         self.early = Batch.objects.create(product=self.product, quantity=2, received_date=today,
@@ -46,7 +48,7 @@ class PortalTests(APITestCase):
         login = {"email": data["email"], "password": data["password"], "role": "staff"}
         response = self.client.post("/api/auth/login", login)
         self.assertEqual(response.data["suggested_role"], "customer")
-        data.update(role="staff", invite_code="private-code")
+        data.update(role="staff", invite_code="private-code", store_name="New Store")
         self.assertEqual(self.client.post("/api/auth/register", data).status_code, 201)
         self.assertEqual(self.client.post("/api/auth/login", login).data["user"]["role"], "staff")
         self.assertEqual(self.client.post("/api/auth/register", data).status_code, 409)
@@ -58,3 +60,39 @@ class PortalTests(APITestCase):
         response = self.client.post("/api/import-inventory-csv", {"file": upload}, format="multipart")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(Product.objects.get(sku="FRU-2").image_url, "https://example.com/pear.jpg")
+
+    def test_store_isolation_and_photo(self):
+        other = Store.objects.create(name="Other", slug="other")
+        product = Product.objects.create(store=other, sku="FRU-1", name="Pear", category="Fruit", base_price=10, optimal_temp=4)
+        self.client.force_authenticate(user=self.staff)
+        self.assertEqual(self.client.get("/api/dashboard").data["kpis"]["product_count"], 1)
+        self.assertEqual(self.client.post(f"/api/products/{product.id}/photo", {"image_url":"https://example.com/p.jpg"}).status_code, 404)
+        self.assertEqual(self.client.post("/api/store/select", {"slug": "other"}).status_code, 403)
+        response=self.client.post(f"/api/products/{self.product.id}/photo", {"image_url":"https://example.com/new.jpg"})
+        self.assertEqual(response.status_code, 200)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.image_url, "https://example.com/new.jpg")
+
+    def test_customer_can_switch_store_and_staff_can_create_product(self):
+        other = Store.objects.create(name="Other", slug="other")
+        self.client.force_authenticate(user=self.customer)
+        response=self.client.post("/api/store/select", {"slug":"other"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get("/api/catalog").data["products"], [])
+        self.client.force_authenticate(user=self.staff)
+        response=self.client.post("/api/products", {"sku":"FRU-3","name":"Strawberries","category":"Fruit","base_price":12,"optimal_temp":4})
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertIn("images.unsplash.com", Product.objects.get(store=self.store,sku="FRU-3").image_url)
+
+    def test_photo_upload(self):
+        from io import BytesIO
+        from PIL import Image
+        buf=BytesIO()
+        Image.new("RGB", (12,12), "green").save(buf, format="PNG")
+        upload=SimpleUploadedFile("photo.png", buf.getvalue(), content_type="image/png")
+        self.client.force_authenticate(user=self.staff)
+        response=self.client.post(f"/api/products/{self.product.id}/photo", {"image":upload}, format="multipart")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.product.refresh_from_db()
+        self.assertTrue(self.product.photo_data.startswith("data:image/jpeg;base64,"))
+        self.assertTrue(response.data["image_url"].startswith("data:image/jpeg;base64,"))

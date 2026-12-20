@@ -4,7 +4,7 @@ import { ProductImage } from './ProductImage.jsx'
 import { hubForProduct } from './Storefront.jsx'
 import { useCurrency } from './context/CurrencyContext.jsx'
 
-export default function CustomerPortal({ user, onLogout }) {
+export default function CustomerPortal({ user, onLogout, onUserChanged }) {
   const { formatCurrency, currency, currencies, setCurrency } = useCurrency()
   const [catalog, setCatalog] = useState({ products: [], batches: [] })
   const [department, setDepartment] = useState('all')
@@ -22,7 +22,21 @@ export default function CustomerPortal({ user, onLogout }) {
     if (!response.ok) throw new Error(data.detail || 'Could not load the store.')
     setCatalog(data)
   }
-  useEffect(() => { load().catch((cause) => setError(cause.message)) }, [])
+  useEffect(() => {
+    const refresh = () => load().catch((cause) => setError(cause.message))
+    refresh()
+    const timer = setInterval(refresh, 15000)
+    window.addEventListener('focus', refresh)
+    return () => { clearInterval(timer); window.removeEventListener('focus', refresh) }
+  }, [])
+  const selectStore = async (slug) => {
+    try {
+      const response = await fetch('/api/store/select', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'Could not switch store.')
+      onUserChanged(data.user)
+    } catch (cause) { setError(cause.message) }
+  }
   const items = useMemo(() => {
     const grouped = new Map()
     for (const batch of catalog.batches) {
@@ -57,10 +71,13 @@ export default function CustomerPortal({ user, onLogout }) {
   }
   return <main className="freshstock-shell min-h-screen text-main">
     <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-line bg-panel/95 px-4 py-3 backdrop-blur-xl sm:px-8">
-      <div className="flex items-center gap-2.5"><span className="brand-mark grid h-10 w-10 place-items-center rounded-xl text-white"><Leaf size={20}/></span><div><strong className="text-lg">Freshstock</strong><p className="text-[10px] text-muted">Shopper storefront</p></div></div>
+      <div className="flex items-center gap-2.5"><span className="brand-mark grid h-10 w-10 place-items-center overflow-hidden rounded-xl text-white">{user.store?.logo_url ? <img src={user.store.logo_url} alt="" className="h-full w-full object-cover"/> : <Leaf size={20}/>}</span><div><strong className="text-lg">{user.store?.name || 'Freshstock'}</strong><p className="text-[10px] text-muted">Shopper storefront</p></div></div>
       <div className="flex items-center gap-2"><select aria-label="Currency" value={currency} onChange={(e) => setCurrency(e.target.value)} className="control px-2 py-2 text-xs">{currencies.map((c) => <option key={c.code} value={c.code}>{c.symbol} {c.code}</option>)}</select><button onClick={() => setCartOpen(!cartOpen)} className="flex items-center gap-2 rounded-xl bg-forest px-3 py-2.5 text-xs font-semibold text-white"><ShoppingCart size={16}/> Cart ({Object.values(cart).reduce((a,b) => a+b,0)})</button><button onClick={onLogout} aria-label="Sign out" className="icon-button"><LogOut size={16}/></button></div>
     </header>
     <div className="mx-auto max-w-[1500px] px-4 py-6 sm:px-8">
+      <label className="mb-4 flex items-center gap-2 text-xs font-semibold text-muted">Shopping at
+        <select value={user.store?.slug || ''} onChange={(e) => selectStore(e.target.value)} className="control h-9 px-3">{(user.stores || []).map((s) => <option key={s.slug} value={s.slug}>{s.name}</option>)}</select>
+      </label>
       <section className="market-hero rounded-3xl p-7 text-white sm:p-12"><p className="text-xs font-semibold uppercase tracking-[.2em] text-white/85">Freshstock Storefront</p><h1 className="mt-3 max-w-2xl text-3xl font-semibold tracking-tight sm:text-5xl">Fresh finds & pharmacy essentials</h1><p className="mt-3 max-w-xl text-sm text-white/90">Welcome, {user.full_name}. Browse available stock and freshness-aware deals from your store.</p></section>
       {message && <p role="status" className="mt-4 flex items-center gap-2 rounded-xl bg-emerald-500/10 p-3 text-sm text-emerald-700 dark:text-emerald-300"><CheckCircle2 size={17}/>{message}</p>}
       {error && <p role="alert" className="mt-4 rounded-xl bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300">{error}</p>}

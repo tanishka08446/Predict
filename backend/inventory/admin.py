@@ -1,5 +1,12 @@
 from django.contrib import admin
-from .models import ActivityLog, Batch, Product, SalesLog, StaffUser
+from .models import ActivityLog, Batch, Product, SalesLog, StaffUser, Store
+
+@admin.register(Store)
+class StoreAdmin(admin.ModelAdmin):
+    list_display = ("name", "slug", "store_type", "currency")
+    search_fields = ("name", "slug")
+    list_filter = ("store_type", "currency")
+    exclude = ("invite_hash",)
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):

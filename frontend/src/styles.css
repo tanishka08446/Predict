@@ -13,13 +13,13 @@
   --chart-hover: rgba(151, 68, 102, .08);
   --chart-demand: #4c9d80;
   --chart-remaining: #d46d50;
-  --color-main: 46 37 47;
-  --color-muted: 101 88 100;
-  --color-line: 234 216 224;
-  --color-panel: 255 253 251;
-  --color-subtle: 252 238 244;
-  --color-canvas: 255 246 241;
-  --color-accent: 151 68 102;
+  --color-main: 44 46 43;
+  --color-muted: 91 99 86;
+  --color-line: 213 201 179;
+  --color-panel: 250 249 245;
+  --color-subtle: 235 237 226;
+  --color-canvas: 244 243 239;
+  --color-accent: 63 106 59;
   --metric-sage: #bfe7d3;
   --metric-sage-ink: #286a50;
   --metric-peach: #ffd7b8;
@@ -28,8 +28,8 @@
   --metric-lilac-ink: #704594;
   --metric-blue: #c8e5fa;
   --metric-blue-ink: #326887;
-  --sidebar-surface: linear-gradient(165deg, #fffaf5 0%, #fceaf1 100%);
-  --header-surface: rgba(255, 251, 248, .96);
+  --sidebar-surface: linear-gradient(165deg, #faf9f4 0%, #e5eadb 100%);
+  --header-surface: rgba(250, 249, 245, .96);
   --watch-surface: linear-gradient(145deg, #fff9ed 0%, #ffe8d8 100%);
   --ai-surface: linear-gradient(110deg, #f2e5ff 0%, #fff1e7 100%);
 }
@@ -40,13 +40,13 @@
   --chart-hover: rgba(236, 173, 208, .12);
   --chart-demand: #83d2ad;
   --chart-remaining: #ffa382;
-  --color-main: 255 243 250;
-  --color-muted: 199 179 197;
-  --color-line: 77 57 77;
-  --color-panel: 45 33 47;
-  --color-subtle: 61 43 62;
-  --color-canvas: 34 24 37;
-  --color-accent: 255 184 219;
+  --color-main: 240 242 232;
+  --color-muted: 175 188 167;
+  --color-line: 70 82 63;
+  --color-panel: 35 43 33;
+  --color-subtle: 47 57 42;
+  --color-canvas: 25 32 24;
+  --color-accent: 173 213 153;
   --metric-sage: #315746;
   --metric-sage-ink: #a5edc5;
   --metric-peach: #633e32;
@@ -119,3 +119,10 @@ a { color: inherit; text-decoration: none; }
   pointer-events: none;
 }
 .market-hero { position: relative; isolation: isolate; overflow: hidden; }
+
+.brand-mark { background: linear-gradient(145deg, #77a16a, #3F6A3B 78%); }
+.market-hero {
+  background-color: #304632;
+  background-image: linear-gradient(110deg, rgba(36, 55, 35, .93), rgba(54, 80, 47, .75) 58%, rgba(48, 66, 42, .65)),
+    url('https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1800&q=85');
+}

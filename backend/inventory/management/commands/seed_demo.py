@@ -2,7 +2,7 @@ import random
 from datetime import date, timedelta
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from inventory.models import Batch, Product, SalesLog
+from inventory.models import Batch, Product, SalesLog, Store
 from inventory.ai_engine import calculate_waste_risk, predict_effective_expiry
 
 ITEMS = [
@@ -15,13 +15,17 @@ ITEMS = [
 
 class Command(BaseCommand):
     help = "Load optional sample inventory, batches, and 30 days of sales (only into an empty store)."
-    def add_arguments(self, parser): parser.add_argument("--force", action="store_true", help="Allow loading when the store already contains products.")
+    def add_arguments(self, parser):
+        parser.add_argument("--force", action="store_true", help="Allow loading when the store already contains products.")
+        parser.add_argument("--store-id", type=int, default=None)
     @transaction.atomic
     def handle(self, *args, **options):
-        if Product.objects.exists() and not options["force"]: raise CommandError("Store is not empty. Clear it first or pass --force.")
+        store=Store.objects.filter(pk=options["store_id"]).first() if options["store_id"] else Store.objects.get(slug="default")
+        if not store: raise CommandError("Store not found.")
+        if Product.objects.filter(store=store).exists() and not options["force"]: raise CommandError("Store is not empty. Clear it first or pass --force.")
         random.seed(42); today=date.today()
         for sku,name,category,price,target,qty in ITEMS:
-            p,_=Product.objects.get_or_create(sku=sku,defaults={"name":name,"category":category,"base_price":price,"optimal_temp":target})
+            p,_=Product.objects.get_or_create(store=store,sku=sku,defaults={"name":name,"category":category,"base_price":price,"optimal_temp":target})
             for n in range(30): SalesLog.objects.get_or_create(product=p,date=today-timedelta(days=29-n),defaults={"units_sold":random.randint(1,7)})
             for offset,quantity,temp_delta in ((3,qty,0),(18,max(4,qty//2),0.2),(1,max(3,qty//3),3.5)):
                 received=today-timedelta(days=4); printed=today+timedelta(days=offset)

@@ -1,6 +1,10 @@
+import { resolveImage } from './imageCatalog.js'
+
 const STORE_KEY = 'freshstock-browser-store-v1'
 const USER_KEY = 'freshstock-browser-user-v1'
 const ACCOUNTS_KEY = 'freshstock-browser-accounts-v1'
+const STORES_KEY = 'freshstock-browser-stores-v1'
+const defaultStore = { id: 'default', slug: 'default', name: 'Main Store', store_type: 'general', currency: 'INR', logo_url: '' }
 const passwordDigest = async (password) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password)))).map((byte) => byte.toString(16).padStart(2, '0')).join('')
 const DAY_MS = 86_400_000
 const localToday = () => {
@@ -11,11 +15,18 @@ const plusDays = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days
 const dateDistance = (later, earlier) => Math.round((Date.parse(`${later}T00:00:00Z`) - Date.parse(`${earlier}T00:00:00Z`)) / DAY_MS)
 const safeJson = (value, fallback) => { try { return JSON.parse(value) ?? fallback } catch { return fallback } }
 const emptyStore = () => ({ products: [], batches: [], sales: [], history: [], nextProductId: 1, nextBatchId: 1, nextSaleId: 1, nextHistoryId: 1 })
+const inventoryKey = () => {
+  const session = safeJson(localStorage.getItem(USER_KEY), {})
+  const slug = session.store?.slug || 'default'
+  return slug === 'default' ? STORE_KEY : `${STORE_KEY}:${slug}`
+}
+const readStores = () => safeJson(localStorage.getItem(STORES_KEY), [{ ...defaultStore }])
+const publicStore = ({ invite_code: _code, ...store }) => store
 const readStore = () => {
-  const store = safeJson(localStorage.getItem(STORE_KEY), emptyStore())
+  const store = safeJson(localStorage.getItem(inventoryKey()), emptyStore())
   return store
 }
-const saveStore = (store) => { localStorage.setItem(STORE_KEY, JSON.stringify(store)); window.dispatchEvent(new CustomEvent('freshstock-store-change')) }
+const saveStore = (store) => { localStorage.setItem(inventoryKey(), JSON.stringify(store)); window.dispatchEvent(new CustomEvent('freshstock-store-change')) }
 const record = (store, action_type, product, batch, quantity_delta, details, financial_impact = 0) => {
   store.history.unshift({ id: store.nextHistoryId++, timestamp: new Date().toISOString(), staff_name: 'Demo visitor', action_type, product_name: product?.name || 'Inventory', sku: product?.sku || '', batch_id: batch?.id || null, quantity_delta, details, financial_impact })
 }
@@ -104,9 +115,11 @@ async function routeLocalApi(input, init = {}) {
 
   if (path === '/api/health') return jsonResponse({ status: 'ok', mode: 'browser-local' })
   const session = safeJson(localStorage.getItem(USER_KEY), null)
-  if (path === '/api/auth/me') return session ? jsonResponse({ user: { ...session, role: session.role || 'staff' } }) : errorResponse('Sign in to continue.', 401)
+  const stores = readStores()
+  if (path === '/api/stores' && method === 'GET') return jsonResponse(stores.map(publicStore))
+  if (path === '/api/auth/me') return session ? jsonResponse({ user: { ...session, role: session.role || 'staff', store: session.store || defaultStore, stores: session.stores || [defaultStore] } }) : errorResponse('Sign in to continue.', 401)
   if (path === '/api/auth/guest' && method === 'POST') {
-    const user = { id: 'guest', full_name: 'Guest Shopper', email: 'guest@freshstock.local', role: 'customer' }
+    const user = { id: 'guest', full_name: 'Guest Shopper', email: 'guest@freshstock.local', role: 'customer', store: defaultStore, stores: stores.map(publicStore) }
     localStorage.setItem(USER_KEY, JSON.stringify(user)); return jsonResponse({ user })
   }
   if (path === '/api/auth/login' || path === '/api/auth/register') {
@@ -120,23 +133,106 @@ async function routeLocalApi(input, init = {}) {
     let account = accounts.find((item) => item.email === email && item.role === role)
     if (path.endsWith('register')) {
       if (!body.full_name || body.password.length < 10) return errorResponse('Name and a password of at least 10 characters are required.')
-      if (role === 'staff' && body.invite_code !== 'demo-access') return errorResponse('A valid staff invite code is required.', 403)
+      if (role === 'staff' && !body.store_slug && body.invite_code !== 'demo-access') return errorResponse('A valid store creation code is required.', 403)
       if (account) return errorResponse('This email already has an account in this portal. Choose Sign in.', 409)
-      account = { id: crypto.randomUUID(), full_name: body.full_name, email, role, hash }
+      let selected = stores.find((item) => item.slug === (body.store_slug || 'default'))
+      if (role === 'staff') {
+        if (body.store_slug) {
+          if (!selected?.invite_code || selected.invite_code !== body.invite_code) return errorResponse('Invalid store invitation.', 403)
+        } else {
+          if (!String(body.store_name || '').trim()) return errorResponse('Enter your store name.')
+          const slug = String(body.store_name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'store'
+          selected = { id: crypto.randomUUID(), slug: slug + '-' + crypto.randomUUID().slice(0, 8), name: body.store_name.trim(), store_type: body.store_type || 'general', currency: body.currency || 'INR', logo_url: body.logo_url || '' }
+          stores.push(selected); localStorage.setItem(STORES_KEY, JSON.stringify(stores))
+        }
+      }
+      if (!selected) return errorResponse('Store not found.', 404)
+      account = { id: crypto.randomUUID(), full_name: body.full_name, email, role, hash, store_slug: selected.slug, store_slugs: [selected.slug] }
       accounts.push(account); localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts))
     } else if (!account || account.hash !== hash) {
       const other = accounts.find((item) => item.email === email && item.role !== role && item.hash === hash)
       if (other) return jsonResponse({ detail: 'Your password matches the other portal.', suggested_role: other.role }, 403)
       return errorResponse('Email or password is incorrect.', 401)
     }
-    const { hash: _hash, ...user } = account
+    const { hash: _hash, store_slug, store_slugs, ...profile } = account
+    const selected = stores.find((item) => item.slug === store_slug) || defaultStore
+    const user = { ...profile, store: publicStore(selected), stores: (role === 'customer' ? stores : stores.filter((item) => (store_slugs || ['default']).includes(item.slug))).map(publicStore) }
     localStorage.setItem(USER_KEY, JSON.stringify(user))
     return jsonResponse({ user }, path.endsWith('register') ? 201 : 200)
   }
   if (path === '/api/auth/logout' && method === 'POST') { localStorage.removeItem(USER_KEY); return jsonResponse({}, 200) }
   if (!session) return errorResponse('Sign in to continue.', 401)
   const role = session.role || 'staff'
+  const updateSession = (next) => {
+    localStorage.setItem(USER_KEY, JSON.stringify(next))
+    const accounts = safeJson(localStorage.getItem(ACCOUNTS_KEY), [])
+    const account = accounts.find((item) => item.id === next.id)
+    if (account) {
+      account.store_slug = next.store.slug
+      account.store_slugs = next.stores.map((item) => item.slug)
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts))
+    }
+  }
+  if (path === '/api/store/select' && method === 'POST') {
+    const body = await parseBody(request)
+    const selected = stores.find((item) => item.slug === body.slug)
+    if (!selected || (role === 'staff' && !(session.stores || [defaultStore]).some((item) => item.slug === selected.slug))) return errorResponse('Store access denied.', 403)
+    const user = { ...session, store: publicStore(selected), stores: (role === 'customer' ? stores : session.stores || [defaultStore]).map(publicStore) }
+    updateSession(user); return jsonResponse({ user })
+  }
   if (role !== 'staff' && !(path === '/api/catalog' && method === 'GET') && !(path === '/api/sales' && method === 'POST')) return errorResponse('Staff access required.', 403)
+  if (path === '/api/store/settings') {
+    const selected = stores.find((item) => item.slug === (session.store?.slug || 'default'))
+    if (!selected) return errorResponse('Store not found.', 404)
+    if (method === 'GET') return jsonResponse(publicStore(selected))
+    if (method === 'PATCH') {
+      const body = await parseBody(request)
+      if (!String(body.name || '').trim() || !['grocery','pharmacy','bakery','general'].includes(body.store_type) || !['INR','USD','EUR','GBP','JPY','AED'].includes(body.currency)) return errorResponse('Enter valid store details.')
+      Object.assign(selected, { name: body.name.trim(), store_type: body.store_type, currency: body.currency, logo_url: body.logo_url || '' })
+      localStorage.setItem(STORES_KEY, JSON.stringify(stores))
+      const user = { ...session, store: publicStore(selected), stores: (session.stores || [defaultStore]).map((s) => s.slug === selected.slug ? publicStore(selected) : s) }
+      updateSession(user); return jsonResponse(publicStore(selected))
+    }
+  }
+  if (path === '/api/store/invite' && method === 'POST') {
+    const selected = stores.find((item) => item.slug === (session.store?.slug || 'default'))
+    if (!selected) return errorResponse('Store not found.', 404)
+    selected.invite_code = crypto.randomUUID()
+    localStorage.setItem(STORES_KEY, JSON.stringify(stores))
+    return jsonResponse({ invite_code: selected.invite_code, store_slug: selected.slug })
+  }
+  if (path === '/api/store/join' && method === 'POST') {
+    const body = await parseBody(request)
+    const selected = stores.find((item) => item.slug === body.slug && item.invite_code === body.invite_code && item.invite_code)
+    if (!selected) return errorResponse('Invalid store invitation.', 403)
+    const memberships = session.stores || [defaultStore]
+    const user = { ...session, store: publicStore(selected), stores: [...memberships.filter((s) => s.slug !== selected.slug), publicStore(selected)] }
+    updateSession(user); return jsonResponse({ user })
+  }
+  if (path === '/api/store/create' && method === 'POST') {
+    const body = await parseBody(request)
+    if (body.invite_code !== 'demo-access' || !String(body.name || '').trim()) return errorResponse('Store name and creation code are required.', 403)
+    const slug = body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'store'
+    const selected = { id: crypto.randomUUID(), slug: slug + '-' + crypto.randomUUID().slice(0, 8), name: body.name.trim(), store_type: body.store_type || 'general', currency: body.currency || 'INR', logo_url: body.logo_url || '' }
+    stores.push(selected); localStorage.setItem(STORES_KEY, JSON.stringify(stores))
+    const user = { ...session, store: publicStore(selected), stores: [...(session.stores || [defaultStore]), publicStore(selected)] }
+    updateSession(user); return jsonResponse({ user }, 201)
+  }
+  const photoMatch = path.match(/^\/api\/products\/(\d+)\/photo$/)
+  if (photoMatch && method === 'POST') {
+    const product = store.products.find((p) => p.id === Number(photoMatch[1]))
+    if (!product) return errorResponse('Product not found.', 404)
+    if ((request.headers.get('content-type') || '').includes('multipart/form-data')) {
+      const file = (await request.formData()).get('image')
+      if (!file?.type?.startsWith('image/') || file.size > 5 * 1024 * 1024) return errorResponse('Choose an image under 5 MB.')
+      product.image_url = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file) })
+    } else {
+      const body = await parseBody(request)
+      if (!/^https?:\/\//i.test(body.image_url || '') || body.image_url.length > 500) return errorResponse('Enter a valid HTTP or HTTPS image URL.')
+      product.image_url = body.image_url
+    }
+    saveStore(store); return jsonResponse(product)
+  }
   if (path === '/api/catalog' && method === 'GET') {
     const today = localToday()
     const batches = store.batches.filter((b) => !b.disposed && b.quantity > 0 && b.printed_expiry >= today && effectiveExpiry(b, store.products.find((p) => p.id === b.product_id)) >= today)
@@ -170,7 +266,7 @@ async function routeLocalApi(input, init = {}) {
     const body = await parseBody(request)
     if (!body.name || !body.sku) return errorResponse('Product name and SKU are required.')
     if (store.products.some((item) => item.sku.toLowerCase() === String(body.sku).toLowerCase())) return errorResponse('That SKU already exists.')
-    const product = { id: store.nextProductId++, sku: String(body.sku).trim(), name: String(body.name).trim(), category: body.category || 'Grocery', base_price: Number(body.base_price) || 0, optimal_temp: Number(body.optimal_temp) || 4, baseline_daily_demand: Number(body.baseline_daily_demand) || 0, image_url: body.image_url || '' }
+    const product = { id: store.nextProductId++, sku: String(body.sku).trim(), name: String(body.name).trim(), category: body.category || 'Grocery', base_price: Number(body.base_price) || 0, optimal_temp: Number(body.optimal_temp) || 4, baseline_daily_demand: Number(body.baseline_daily_demand) || 0, image_url: body.image_url || resolveImage(body.name, body.category) }
     store.products.push(product); saveStore(store); return jsonResponse(product, 201)
   }
   if (path === '/api/batches' && method === 'GET') return jsonResponse(dashboard(store).batches)
@@ -247,9 +343,10 @@ async function routeLocalApi(input, init = {}) {
       const category = row.category || 'Grocery'
       const defaultTemp = /fruit|vegetable|dairy|meat|produce/i.test(category) ? 4 : 20
       const prior = Number(row.daily_demand_prior || row.daily_demand_forecast) || 0
-      let product = store.products.find((item)=>item.sku.toLowerCase()===row.sku.toLowerCase()); if (!product) { product={id:store.nextProductId++,sku:row.sku,name:row.product_name,category,base_price:Number(row.base_price)||0,optimal_temp:Number(row.optimal_temp)||defaultTemp,baseline_daily_demand:prior,image_url:row.image_url || ''}; store.products.push(product) }
+      let product = store.products.find((item)=>item.sku.toLowerCase()===row.sku.toLowerCase()); if (!product) { product={id:store.nextProductId++,sku:row.sku,name:row.product_name,category,base_price:Number(row.base_price)||0,optimal_temp:Number(row.optimal_temp)||defaultTemp,baseline_daily_demand:prior,image_url:/^https?:\/\//i.test(row.image_url || '') ? row.image_url : resolveImage(row.product_name, category)}; store.products.push(product) }
       else if (prior > 0 && !(Number(product.baseline_daily_demand) > 0)) product.baseline_daily_demand=prior
       if (/^https?:\/\//i.test(row.image_url || '')) product.image_url = row.image_url
+      if (!product.image_url) product.image_url = resolveImage(row.product_name, category)
       if (existingSkus.has(row.sku.toUpperCase())) continue
       const printedExpiry = row.printed_expiry
       const receivedDate = row.received_date || (printedExpiry < localToday() ? printedExpiry : localToday())

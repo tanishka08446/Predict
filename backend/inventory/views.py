@@ -15,9 +15,10 @@ from rest_framework.permissions import AllowAny
 from rest_framework.parsers import FormParser, MultiPartParser, JSONParser
 from rest_framework.response import Response
 
-from .models import ActivityLog, Batch, Product, SalesLog, StaffUser
-from .serializers import BatchSerializer, ProductSerializer, SalesLogSerializer
+from .models import ActivityLog, Batch, Product, SalesLog, StaffUser, Store
+from .serializers import BatchSerializer, ProductSerializer, SalesLogSerializer, StoreSerializer
 from .ai_engine import MODEL_NAMES, calculate_waste_risk, predict_effective_expiry
+from .image_catalog import resolve_image
 from .authentication import issue_access_token
 from .permissions import HasAccount
 
@@ -36,9 +37,9 @@ def _recalc(batch, product, history=None):
     batch.status = risk["status"].lower()
     return risk
 
-def _dashboard():
-    products = list(Product.objects.order_by("name"))
-    batches = list(Batch.objects.filter(disposed=False).select_related("product"))
+def _dashboard(store):
+    products = list(Product.objects.filter(store=store).order_by("name"))
+    batches = list(Batch.objects.filter(product__store=store, disposed=False).select_related("product"))
     sales = {p.id: _sales(p.id) for p in products}
     rows, inventory_value, risk_value, savings, waste_units = [], 0, 0, 0, 0
     for b in batches:
@@ -51,7 +52,7 @@ def _dashboard():
         if at_risk:
             risk_value += value
             savings += units * p.base_price * (1 - discount / 100)
-        rows.append({"id": b.id, "product_id": p.id, "sku": p.sku, "product_name": p.name, "category": p.category, "image_url": p.image_url,
+        rows.append({"id": b.id, "product_id": p.id, "sku": p.sku, "product_name": p.name, "category": p.category, "image_url": p.photo_data or p.image_url or resolve_image(p.name, p.category),
             "base_price": float(p.base_price), "optimal_temp": p.optimal_temp, "quantity": b.quantity,
             "received_date": b.received_date.isoformat(), "printed_expiry": b.printed_expiry.isoformat(),
             "predicted_expiry": b.predicted_expiry.isoformat(), "current_temp": b.current_temp,
@@ -71,7 +72,7 @@ def _dashboard():
 
 def _log(action, product, batch=None, delta=0, units=0, impact=0, details="", request=None):
     user = request.user if request and isinstance(request.user, StaffUser) else (StaffUser.objects.filter(pk=request.session.get("staff_id")).first() if request else None)
-    ActivityLog.objects.create(user_id=user.id if user else None, staff_name=user.full_name if user else "Store staff", action_type=action, product_id=product.id,
+    ActivityLog.objects.create(store_id=product.store_id, user_id=user.id if user else None, staff_name=user.full_name if user else "Store staff", action_type=action, product_id=product.id,
         product_name=product.name, sku=product.sku, batch_id=batch.id if batch else None,
         quantity_delta=delta, units_affected=units, financial_impact=round(impact, 2), details=details)
 
@@ -79,7 +80,10 @@ def _log(action, product, batch=None, delta=0, units=0, impact=0, details="", re
 @permission_classes([AllowAny])
 def health(request): return Response({"status": "ok"})
 
-def _public_user(user): return {"id": user.id, "email": user.email, "full_name": user.full_name, "role": user.role}
+def _public_user(user):
+    stores = user.stores.all() if user.role == "staff" else Store.objects.all()
+    return {"id": user.id, "email": user.email, "full_name": user.full_name, "role": user.role,
+            "store": StoreSerializer(user.store).data, "stores": StoreSerializer(stores, many=True).data}
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
@@ -89,10 +93,30 @@ def auth_register(request):
     if not name or not email or len(password)<10: return Response({"detail":"Name, email, and a password of at least 10 characters are required."},status=422)
     role = request.data.get("role", "customer")
     if role not in ("staff", "customer"): return Response({"detail":"Invalid account role."},status=400)
-    if role == "staff" and (not invite or not secrets.compare_digest(str(request.data.get("invite_code") or ""), invite)):
-        return Response({"detail":"A valid store invite code is required."},status=403)
     if StaffUser.objects.filter(email=email, role=role).exists(): return Response({"detail":"An account with this email already exists in this portal. Choose Sign in."},status=409)
-    user=StaffUser.objects.create(email=email,full_name=name,password_hash=make_password(password),role=role)
+    slug=str(request.data.get("store_slug") or "").strip()
+    if role == "staff" and slug:
+        store=Store.objects.filter(slug=slug).first()
+        if not store or not store.invite_hash or not check_password(str(request.data.get("invite_code") or ""), store.invite_hash):
+            return Response({"detail":"A valid invitation from this store is required."},status=403)
+    elif role == "staff":
+        if not invite or not secrets.compare_digest(str(request.data.get("invite_code") or ""), invite):
+            return Response({"detail":"A valid store creation code is required."},status=403)
+        details={"name":request.data.get("store_name"), "store_type":request.data.get("store_type","general"),
+                 "currency":request.data.get("currency","INR"), "logo_url":request.data.get("logo_url","")}
+        serializer=StoreSerializer(data=details)
+        if not serializer.is_valid(): return Response(serializer.errors,status=400)
+        from django.utils.text import slugify
+        with transaction.atomic():
+            store=serializer.save(slug=(slugify(details["name"])[:120] or "store")+"-"+secrets.token_hex(4))
+            user=StaffUser.objects.create(store=store,email=email,full_name=name,password_hash=make_password(password),role=role)
+            user.stores.add(store)
+        return Response({"user":_public_user(user), "access_token":issue_access_token(user)},status=201)
+    else:
+        store=Store.objects.filter(slug=slug or "default").first()
+        if not store: return Response({"detail":"Store not found."},status=404)
+    user=StaffUser.objects.create(store=store,email=email,full_name=name,password_hash=make_password(password),role=role)
+    if role == "staff": user.stores.add(store)
     return Response({"user":_public_user(user), "access_token":issue_access_token(user)},status=201)
 
 @api_view(["POST"])
@@ -127,17 +151,69 @@ def auth_logout(request):
     return Response({"ok":True})
 
 @api_view(["GET"])
-def dashboard(request): return Response(_dashboard())
+def dashboard(request): return Response(_dashboard(request.user.store))
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def stores(request):
+    return Response(StoreSerializer(Store.objects.order_by("name"), many=True).data)
+
+@api_view(["GET", "PATCH"])
+def store_settings(request):
+    store=request.user.store
+    if request.method == "GET": return Response(StoreSerializer(store).data)
+    serializer=StoreSerializer(store, data=request.data, partial=True)
+    if not serializer.is_valid(): return Response(serializer.errors,status=400)
+    serializer.save()
+    return Response(serializer.data)
+
+@api_view(["POST"])
+def store_invite(request):
+    code=secrets.token_urlsafe(24)
+    request.user.store.invite_hash=make_password(code)
+    request.user.store.save(update_fields=["invite_hash"])
+    return Response({"invite_code":code, "store_slug":request.user.store.slug})
+
+@api_view(["POST"])
+@permission_classes([HasAccount])
+def select_store(request):
+    store=Store.objects.filter(slug=request.data.get("slug")).first()
+    if not store: return Response({"detail":"Store not found."},status=404)
+    if request.user.role == "staff" and not request.user.stores.filter(pk=store.pk).exists():
+        return Response({"detail":"You do not have access to this store."},status=403)
+    request.user.store=store; request.user.save(update_fields=["store"])
+    return Response({"user":_public_user(request.user)})
+
+@api_view(["POST"])
+def join_store(request):
+    store=Store.objects.filter(slug=request.data.get("slug")).first()
+    if not store or not store.invite_hash or not check_password(str(request.data.get("invite_code") or ""), store.invite_hash):
+        return Response({"detail":"Invalid store invitation."},status=403)
+    request.user.stores.add(store); request.user.store=store; request.user.save(update_fields=["store"])
+    return Response({"user":_public_user(request.user)})
+
+@api_view(["POST"])
+def create_store(request):
+    invite=os.getenv("AUTH_INVITE_CODE", "demo-access" if os.getenv("APP_ENV", "development") != "production" else "")
+    if not invite or not secrets.compare_digest(str(request.data.get("invite_code") or ""), invite):
+        return Response({"detail":"A valid store creation code is required."},status=403)
+    serializer=StoreSerializer(data={k:request.data.get(k) for k in ("name","store_type","currency","logo_url") if k in request.data})
+    if not serializer.is_valid(): return Response(serializer.errors,status=400)
+    from django.utils.text import slugify
+    with transaction.atomic():
+        store=serializer.save(slug=(slugify(serializer.validated_data["name"])[:120] or "store")+"-"+secrets.token_hex(4))
+        request.user.stores.add(store); request.user.store=store; request.user.save(update_fields=["store"])
+    return Response({"user":_public_user(request.user)},status=201)
 
 @api_view(["GET"])
 @permission_classes([HasAccount])
 def catalog(request):
     today = date.today()
-    batches = list(Batch.objects.filter(disposed=False, quantity__gt=0, predicted_expiry__gte=today,
+    batches = list(Batch.objects.filter(product__store=request.user.store, disposed=False, quantity__gt=0, predicted_expiry__gte=today,
         printed_expiry__gte=today).order_by("predicted_expiry", "printed_expiry", "id")
         .values("id", "product_id", "quantity", "printed_expiry", "predicted_expiry", "markdown_percent"))
     ids = {b["product_id"] for b in batches}
-    return Response({"products": ProductSerializer(Product.objects.filter(id__in=ids).order_by("name"), many=True).data, "batches": batches})
+    return Response({"products": ProductSerializer(Product.objects.filter(store=request.user.store, id__in=ids).order_by("name"), many=True).data, "batches": batches})
 
 @api_view(["POST"])
 def simulate_temp(request):
@@ -150,40 +226,75 @@ def simulate_temp(request):
         if not -2 <= offset <= 10: raise ValueError("Offset must be between -2 and 10°C.")
     except (ValueError, TypeError) as exc: return Response({"detail":str(exc)},status=400)
     with transaction.atomic():
-        for b in Batch.objects.filter(disposed=False, quantity__gt=0).select_related("product"):
+        for b in Batch.objects.filter(product__store=request.user.store, disposed=False, quantity__gt=0).select_related("product"):
             p=b.product
             if zone != "ALL" and not (re.search(terms[zone], f"{p.category} {p.name} {p.sku}", re.I) or (zone == "PHARMA" and p.sku.upper().startswith("MED-"))): continue
             if b.baseline_temp is None: b.baseline_temp=b.current_temp
             b.current_temp=round(b.baseline_temp + offset, 2)
             _recalc(b,p); b.save(update_fields=["baseline_temp","current_temp","predicted_expiry","status"])
-    return Response(_dashboard())
+    return Response(_dashboard(request.user.store))
 
 @api_view(["POST"])
 def reset_simulation(request):
     with transaction.atomic():
-        for b in Batch.objects.filter(baseline_temp__isnull=False).select_related("product"):
+        for b in Batch.objects.filter(product__store=request.user.store, baseline_temp__isnull=False).select_related("product"):
             b.current_temp=b.baseline_temp; b.baseline_temp=None
             _recalc(b,b.product); b.save(update_fields=["baseline_temp","current_temp","predicted_expiry","status"])
-    return Response(_dashboard())
+    return Response(_dashboard(request.user.store))
 
 @api_view(["GET", "POST"])
 def products(request):
-    if request.method == "GET": return Response(ProductSerializer(Product.objects.order_by("name"), many=True).data)
+    if request.method == "GET": return Response(ProductSerializer(Product.objects.filter(store=request.user.store).order_by("name"), many=True).data)
+    if Product.objects.filter(store=request.user.store, sku=str(request.data.get("sku", "")).strip().upper()).exists():
+        return Response({"detail":"This SKU already exists in your store."},status=409)
     serializer = ProductSerializer(data=request.data)
     if serializer.is_valid():
-        serializer.save(sku=serializer.validated_data["sku"].strip().upper())
+        values=serializer.validated_data
+        serializer.save(store=request.user.store, sku=values["sku"].strip().upper(),
+            image_url=values.get("image_url") or resolve_image(values["name"], values["category"]))
         return Response(serializer.data, status=201)
     return Response(serializer.errors, status=400)
+
+@api_view(["POST"])
+@parser_classes([JSONParser, MultiPartParser, FormParser])
+def product_photo(request, product_id):
+    product=Product.objects.filter(pk=product_id, store=request.user.store).first()
+    if not product: return Response({"detail":"Product not found."},status=404)
+    upload=request.FILES.get("image")
+    if upload:
+        if upload.size > 5*1024*1024: return Response({"detail":"Photo must be under 5 MB."},status=413)
+        try:
+            from PIL import Image, ImageOps
+            with Image.open(upload) as image:
+                if image.width * image.height > 25_000_000: raise ValueError("Image dimensions are too large.")
+                image=ImageOps.exif_transpose(image).convert("RGB")
+                image.thumbnail((1200,1200))
+                out=BytesIO(); image.save(out, format="JPEG", quality=82)
+            product.photo_data="data:image/jpeg;base64,"+base64.b64encode(out.getvalue()).decode("ascii")
+            product.image_url=""
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            return Response({"detail":f"Invalid image: {exc}"},status=400)
+    else:
+        from django.core.validators import URLValidator
+        url=str(request.data.get("image_url") or "").strip()
+        try:
+            if len(url)>500: raise ValueError("URL exceeds 500 characters.")
+            URLValidator(schemes=["http","https"])(url)
+        except (ValidationError, ValueError):
+            return Response({"detail":"Enter a valid HTTP or HTTPS image URL (up to 500 characters)."},status=400)
+        product.image_url=url; product.photo_data=""
+    product.save(update_fields=["image_url","photo_data"])
+    return Response(ProductSerializer(product).data)
 
 @api_view(["GET", "POST"])
 def batches(request):
     if request.method == "GET":
-        qs = Batch.objects.filter(disposed=False).order_by("predicted_expiry")
+        qs = Batch.objects.filter(product__store=request.user.store, disposed=False).order_by("predicted_expiry")
         if request.query_params.get("status"): qs = qs.filter(status=request.query_params["status"].lower())
         return Response(BatchSerializer(qs, many=True).data)
     data = request.data.copy()
     try:
-        product = Product.objects.get(pk=data.get("product_id"))
+        product = Product.objects.get(pk=data.get("product_id"), store=request.user.store)
         received = date.fromisoformat(str(data.get("received_date") or date.today().isoformat()))
         expiry = date.fromisoformat(str(data["printed_expiry"]))
         qty = int(data["quantity"]); temp = float(data.get("current_temp", product.optimal_temp))
@@ -199,7 +310,7 @@ def batches(request):
 @api_view(["POST"])
 def apply_markdown(request):
     ids = request.data.get("batch_ids")
-    qs = Batch.objects.filter(disposed=False).select_related("product")
+    qs = Batch.objects.filter(product__store=request.user.store, disposed=False).select_related("product")
     if ids: qs = qs.filter(id__in=ids)
     updates = []
     for b in qs:
@@ -210,11 +321,11 @@ def apply_markdown(request):
             b.markdown_percent = disc; b.save(update_fields=["markdown_percent"])
             _log("MARKDOWN_APPLIED", b.product, b, 0, b.quantity, int(risk["estimated_waste_units"] * b.product.base_price * (1-disc/100)), f"{disc}% discount applied", request)
         updates.append({"batch_id": b.id, "discount_percent": disc, "status": risk["status"]})
-    return Response({"updated_batches": updates, "count": len(updates), "dashboard": _dashboard()})
+    return Response({"updated_batches": updates, "count": len(updates), "dashboard": _dashboard(request.user.store)})
 
 @api_view(["POST"])
 def batch_markdown(request, batch_id):
-    b = Batch.objects.filter(pk=batch_id, disposed=False).select_related("product").first()
+    b = Batch.objects.filter(pk=batch_id, product__store=request.user.store, disposed=False).select_related("product").first()
     if not b: return Response({"detail": "Active batch not found."}, status=404)
     risk = _risk(b)
     if risk["status"] == "HEALTHY": return Response({"detail": "This batch does not need a markdown."}, status=409)
@@ -222,20 +333,20 @@ def batch_markdown(request, batch_id):
     if b.markdown_percent is None:
         b.markdown_percent = disc; b.save(update_fields=["markdown_percent"])
         _log("MARKDOWN_APPLIED", b.product, b, units=b.quantity, impact=risk["estimated_waste_units"] * b.product.base_price * (1-disc/100), details=f"{disc}% discount applied to {b.quantity} units", request=request)
-    return Response({"batch_id": b.id, "discount_percent": b.markdown_percent, "dashboard": _dashboard()})
+    return Response({"batch_id": b.id, "discount_percent": b.markdown_percent, "dashboard": _dashboard(request.user.store)})
 
 @api_view(["POST"])
 def dispose_batch(request, batch_id):
-    b = Batch.objects.filter(pk=batch_id, disposed=False).select_related("product").first()
+    b = Batch.objects.filter(pk=batch_id, product__store=request.user.store, disposed=False).select_related("product").first()
     if not b: return Response({"detail": "Active batch not found."}, status=404)
     if b.predicted_expiry > date.today() and b.printed_expiry > date.today(): return Response({"detail": "This batch has not reached its expiry date."}, status=409)
     units=b.quantity; b.quantity=0; b.disposed=True; b.save(update_fields=["quantity", "disposed"])
     _log("BATCH_EXPIRED_DISPOSED", b.product, b, -units, units, units*b.product.base_price, "Expired stock removed from sellable inventory", request)
-    return Response({"disposed_units": units, "dashboard": _dashboard()})
+    return Response({"disposed_units": units, "dashboard": _dashboard(request.user.store)})
 
 @api_view(["GET"])
 def product_detail(request, product_id):
-    obj=Product.objects.filter(pk=product_id).first()
+    obj=Product.objects.filter(pk=product_id, store=request.user.store).first()
     return Response(ProductSerializer(obj).data) if obj else Response({"detail":"Product not found"}, status=404)
 
 @api_view(["POST"])
@@ -246,41 +357,44 @@ def import_inventory_csv(request):
     try:
         rows=list(csv.DictReader(StringIO(upload.read(5*1024*1024+1).decode("utf-8-sig"))))
         created=0
-        existing_skus=set(Product.objects.values_list("sku", flat=True)) if request.data.get("skip_existing") == "1" else set()
+        existing_skus=set(Product.objects.filter(store=request.user.store).values_list("sku", flat=True)) if request.data.get("skip_existing") == "1" else set()
         with transaction.atomic():
             for n,row in enumerate(rows,start=2):
                 data={str(k or "").strip().lower().replace(" ","_"):str(v or "").strip() for k,v in row.items()}
                 sku=data.get("sku","").upper(); name=data.get("product_name") or data.get("product") or data.get("name")
                 if not sku or not name: raise ValueError(f"Row {n}: SKU and product_name are required.")
-                p=Product.objects.filter(sku=sku).first()
+                p=Product.objects.filter(store=request.user.store, sku=sku).first()
                 category=data.get("category") or "Uncategorized"
                 category_key=category.lower()
                 default_temp=4 if any(term in category_key for term in ("fruit", "vegetable", "dairy", "meat", "produce")) else 20
                 prior=float(data.get("daily_demand_prior") or data.get("daily_demand_forecast") or 0)
                 image = data.get("image_url") or data.get("product_image_url") or ""
+                if len(image) > 500: raise ValueError(f"Row {n}: Image URL exceeds 500 characters.")
                 from django.core.validators import URLValidator
                 if image: URLValidator(schemes=["http", "https"])(image)
-                if not p: p=Product.objects.create(sku=sku,name=name,category=category,base_price=float(data.get("base_price") or data.get("unit_price") or 0),optimal_temp=float(data.get("optimal_temp") or default_temp),baseline_daily_demand=prior,image_url=image)
+                if not p: p=Product.objects.create(store=request.user.store, sku=sku,name=name,category=category,base_price=float(data.get("base_price") or data.get("unit_price") or 0),optimal_temp=float(data.get("optimal_temp") or default_temp),baseline_daily_demand=prior,image_url=image or resolve_image(name, category))
                 elif prior > 0 and p.baseline_daily_demand <= 0: p.baseline_daily_demand=prior; p.save(update_fields=["baseline_daily_demand"])
-                if image and p.image_url != image: p.image_url=image; p.save(update_fields=["image_url"])
+                if image and (p.image_url != image or p.photo_data): p.image_url=image; p.photo_data=""; p.save(update_fields=["image_url","photo_data"])
+                elif not p.image_url and not p.photo_data:
+                    p.image_url=resolve_image(name, category); p.save(update_fields=["image_url"])
                 if sku in existing_skus: continue
                 expiry=date.fromisoformat(data["printed_expiry"]); received=date.fromisoformat(data.get("received_date") or min(date.today(), expiry).isoformat()); qty=int(data["quantity"]); temp=float(data.get("current_temp") or data.get("optimal_temp") or p.optimal_temp)
                 b=Batch.objects.create(product=p,quantity=qty,received_date=received,printed_expiry=expiry,predicted_expiry=expiry,current_temp=temp,status="healthy")
                 _recalc(b,p); b.save(update_fields=["predicted_expiry","status"]); _log("STOCK_ADDED",p,b,qty,qty,qty*p.base_price,"Imported from inventory CSV",request); created+=1
-        return Response({"created_batches":created,"dashboard":_dashboard()})
+        return Response({"created_batches":created,"dashboard":_dashboard(request.user.store)})
     except (UnicodeDecodeError, csv.Error, KeyError, ValueError, TypeError, ValidationError) as exc: return Response({"detail":str(exc)},status=422)
 
 @api_view(["POST"])
 def clear_store(request):
     if request.data.get("confirm") != "CLEAR ALL DATA": return Response({"detail":"Type \"CLEAR ALL DATA\" to confirm."},status=422)
-    ActivityLog.objects.all().delete(); SalesLog.objects.all().delete(); Batch.objects.all().delete(); Product.objects.all().delete()
-    return Response(_dashboard())
+    ActivityLog.objects.filter(store=request.user.store).delete(); SalesLog.objects.filter(product__store=request.user.store).delete(); Batch.objects.filter(product__store=request.user.store).delete(); Product.objects.filter(store=request.user.store).delete()
+    return Response(_dashboard(request.user.store))
 
 @api_view(["POST"])
 def demo_store(request):
-    if Product.objects.exists(): return Response({"detail":"Sample data can only be loaded into an empty store."},status=409)
-    call_command("seed_demo")
-    return Response(_dashboard())
+    if Product.objects.filter(store=request.user.store).exists(): return Response({"detail":"Sample data can only be loaded into an empty store."},status=409)
+    call_command("seed_demo", store_id=request.user.store_id)
+    return Response(_dashboard(request.user.store))
 
 @api_view(["GET", "POST"])
 @permission_classes([HasAccount])
@@ -288,9 +402,9 @@ def sales(request):
     if request.method == "GET":
         if request.user.role != "staff": return Response({"detail":"Staff access required."},status=403)
         days=max(1,min(365,int(request.query_params.get("days",30))))
-        return Response(SalesLogSerializer(SalesLog.objects.filter(date__gte=date.today()-timedelta(days=days-1)).order_by("date"), many=True).data)
+        return Response(SalesLogSerializer(SalesLog.objects.filter(product__store=request.user.store, date__gte=date.today()-timedelta(days=days-1)).order_by("date"), many=True).data)
     try:
-        p=Product.objects.get(pk=request.data["product_id"]); units=int(request.data["units_sold"]); sold=date.fromisoformat(str((request.data.get("date") if request.user.role == "staff" else None) or date.today()))
+        p=Product.objects.get(pk=request.data["product_id"], store=request.user.store); units=int(request.data["units_sold"]); sold=date.fromisoformat(str((request.data.get("date") if request.user.role == "staff" else None) or date.today()))
         if units < 1 or sold > date.today(): return Response({"detail":"Units must be positive and sale date cannot be in the future."}, status=422)
         with transaction.atomic():
             available=list(Batch.objects.select_for_update().filter(product=p, disposed=False, quantity__gt=0,
@@ -310,7 +424,7 @@ def sales(request):
     except (KeyError,ValueError,TypeError) as exc: return Response({"detail":str(exc)},status=422)
 
 def _history_queryset(request):
-    qs=ActivityLog.objects.all(); action=request.query_params.get("action_type")
+    qs=ActivityLog.objects.filter(store=request.user.store); action=request.query_params.get("action_type")
     if action and action.lower() not in ("all","all activity"): qs=qs.filter(action_type=action.upper())
     search=request.query_params.get("search")
     if search: qs=qs.filter(Q(product_name__icontains=search)|Q(sku__icontains=search)|Q(staff_name__icontains=search)|Q(details__icontains=search))
@@ -329,7 +443,7 @@ def _history_queryset(request):
 
 @api_view(["GET"])
 def history(request):
-    all_rows=ActivityLog.objects.all(); rows=_history_queryset(request)
+    all_rows=ActivityLog.objects.filter(store=request.user.store); rows=_history_queryset(request)
     summary={"total_sales_logged":sum(x.units_affected for x in all_rows.filter(action_type="SALE_RECORDED")),
         "units_marked_down":sum(x.units_affected for x in all_rows.filter(action_type="MARKDOWN_APPLIED")),
         "waste_prevented":round(sum(x.financial_impact for x in all_rows.filter(action_type="MARKDOWN_APPLIED")),2),
@@ -345,7 +459,7 @@ def history_export(request):
 
 @api_view(["POST"])
 def trigger_alerts(request):
-    batches=list(Batch.objects.filter(disposed=False).select_related("product").order_by("predicted_expiry")); tags=[]; alerts=[]; stock={p.id:0 for p in Product.objects.all()}
+    batches=list(Batch.objects.filter(product__store=request.user.store, disposed=False).select_related("product").order_by("predicted_expiry")); tags=[]; alerts=[]; stock={p.id:0 for p in Product.objects.filter(store=request.user.store)}
     for b in batches:
         p=b.product; stock[p.id]=stock.get(p.id,0)+b.quantity; risk=_risk(b)
         level="CRITICAL" if risk["days_remaining"]<=2 or risk["status"]=="CRITICAL" else risk["status"]
@@ -357,7 +471,7 @@ def trigger_alerts(request):
     message="Freshstock near-expiry alert\n"+("\n".join(lines) if lines else "No at-risk or critical batches found.")
     notifications=[{"id":"manager-near-expiry","recipient_role":"store_manager","recipient_label":"Store manager","channels":["whatsapp","email"],"kind":"near_expiry","subject":f"{len(alerts)} batches need near-expiry attention","whatsapp":{"to":"SIMULATED_STORE_MANAGER","type":"text","text":message},"email":{"to":"SIMULATED_STORE_MANAGER","subject":f"Freshstock: {len(alerts)} batches need attention","body":message},"simulated":True}]
     reorders=[]
-    for p in Product.objects.order_by("name"):
+    for p in Product.objects.filter(store=request.user.store).order_by("name"):
         h=_sales(p.id); avg=sum(x.units_sold for x in h)/max(1,len(h)); threshold=max(1,round(avg*14)); onhand=stock.get(p.id,0)
         if onhand<=threshold:
             qty=max(threshold*2-onhand,threshold); reorders.append({"product_id":p.id,"product_name":p.name,"sku":p.sku,"category":p.category,"on_hand_units":onhand,"avg_daily_sales":round(avg,1),"reorder_threshold":threshold,"recommended_reorder_units":qty})

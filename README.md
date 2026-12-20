@@ -37,7 +37,7 @@ Open `http://localhost:5173`. Choose **Create account** and use the local develo
 
 Add a product and its first batch from **Scan / Add First Batch**, or import a CSV from the onboarding card. For an optional practice catalog, use **Store settings → Load Sample Demo Data** in an empty store. Clear this store only from the explicit **Clear All Store Data** action; it asks for the exact confirmation phrase and keeps staff accounts.
 
-Signed-in teammates share the single **Store #04 — Main Hub** inventory. The API issues signed, expiring bearer credentials so GitHub Pages can securely call a separately hosted API without relying on cross-site session cookies. Dashboard data refreshes every 30 seconds; recording a sale allocates units to the earliest-expiring batches, records the sale history, and refreshes the AI forecasts immediately.
+Signed-in teammates share the inventory of their active store. Staff can switch between stores they have joined in Store settings. The API issues signed, expiring bearer credentials so GitHub Pages can securely call a separately hosted API without relying on cross-site session cookies. Dashboard data refreshes every 30 seconds; recording a sale allocates units to the earliest-expiring batches, records the sale history, and refreshes the AI forecasts immediately.
 
 ### Connect the GitHub Pages site to a shared store
 
@@ -55,7 +55,7 @@ docker compose up -d --build
 
 Caddy obtains and renews HTTPS certificates for the configured domain. The site, API, and session cookie use that same HTTPS origin. The database lives in the persistent `freshstock_data` Docker volume. Startup creates empty database tables only; it never loads sample inventory. Invite teammates with the private value in `AUTH_INVITE_CODE`.
 
-Open the HTTPS URL on a phone and use the browser’s **Add to Home Screen** option to install Freshstock. Keep the server and persistent volume backed up. This compose setup is a single-server, single-store deployment; it is a good starting point for a small store team.
+Open the HTTPS URL on a phone and use the browser’s **Add to Home Screen** option to install Freshstock. Keep the server and persistent volume backed up. This compose setup runs one server and database for all stores. Keep backups and configure a private staff creation code before deployment.
 
 ## Authentication and API
 
@@ -105,3 +105,12 @@ Staff can import Excel/CSV inventory or choose **Load 2,000-product image catalo
 Customers see the storefront, department and deal filters, cart, and order action. Orders deduct unexpired stock in FEFO order through `POST /api/sales`. Staff-only endpoints require a staff account. Django migrations add account roles, product images, and temperature simulation baselines. Run `python manage.py migrate` when upgrading.
 
 GitHub Pages stores demo accounts and inventory in the current browser. Browser roles provide a demonstration only and cannot secure shared data. A shared store requires the Django API and a persistent database. Checkout records inventory sales and does not process payments or verify prescriptions. Integrate payment, fulfillment, and applicable pharmacy compliance controls before accepting real orders.
+
+
+## Store onboarding and product photos
+
+On the staff registration screen, choose **Create store** and enter the company name, type, currency and optional logo URL. Use the private `AUTH_INVITE_CODE` configured on the Django server. The Pages demo uses `demo-access`. To join an existing store, select **Join store** and enter the invitation generated in **Store settings**. Staff can switch authorized stores, generate invitations, join another store, or create another store from settings. Customers select a store in the storefront.
+
+Run `python manage.py migrate` when deploying the backend. Existing records are assigned to **Main Store**. Product SKUs are unique within each store. Store currency is a display and pricing denomination, with no automatic exchange-rate conversion.
+
+CSV and Excel imports accept `Product Image URL` or `image_url`. Missing images use a keyword catalog and then a category fallback. Staff can use **Change Photo** on an inventory row to save a URL or upload a camera photo. Django stores resized uploads in SQLite or the configured database. Pages stores photos in browser storage, which has a limited quota and is not shared across devices.

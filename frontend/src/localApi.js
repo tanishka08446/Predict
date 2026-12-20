@@ -39,24 +39,30 @@ function effectiveExpiry(batch, product) {
   return thermalDate < printed ? thermalDate : printed
 }
 
-function riskFor(store, product, batch) {
+function riskFor(product, batch, priorStock, history) {
   const expiry = batch.predicted_expiry || effectiveExpiry(batch, product)
-  const days = Math.max(0, dateDistance(expiry, localToday()))
-  const history = store.sales.filter((sale) => sale.product_id === product.id).sort((a, b) => a.date.localeCompare(b.date))
+  const today = localToday()
+  const distance = dateDistance(expiry, today)
+  const days = Math.max(0, distance)
   const recent = history.slice(-14)
   const velocity = recent.length ? recent.reduce((sum, sale) => sum + Number(sale.units_sold || 0), 0) / recent.length : 0
-  const forecasts = Array.from({ length: Math.min(days, 60) }, (_, index) => {
-    const date = plusDays(localToday(), index)
+  const has_demand_data = history.length > 0 || Number(product.baseline_daily_demand) > 0
+  let ahead = priorStock
+  const forecasts = Array.from({ length: distance >= 0 ? distance + 1 : 0 }, (_, index) => {
+    const date = plusDays(today, index)
     const weekdaySales = history.filter((sale) => new Date(`${sale.date}T00:00:00Z`).getUTCDay() === new Date(`${date}T00:00:00Z`).getUTCDay()).slice(-5)
     const dayVelocity = weekdaySales.length ? weekdaySales.reduce((sum, sale) => sum + Number(sale.units_sold || 0), 0) / weekdaySales.length : velocity
     const prior = Number(product.baseline_daily_demand) || 0
-    return { date, predicted_units: Math.max(0, Number((history.length ? dayVelocity : prior).toFixed(2))) }
+    const demand = Math.max(0, Number((history.length ? dayVelocity : prior).toFixed(2)))
+    const used = Math.min(ahead, demand)
+    ahead -= used
+    return { date, predicted_units: Number((demand - used).toFixed(2)) }
   })
   const predicted_sales = forecasts.reduce((sum, forecast) => sum + forecast.predicted_units, 0)
   const expected_sold = Math.min(Number(batch.quantity), Math.floor(predicted_sales))
-  const estimated_waste_units = Math.max(0, Number(batch.quantity) - expected_sold)
+  const estimated_waste_units = has_demand_data || distance < 0 ? Math.max(0, Number(batch.quantity) - expected_sold) : 0
   const waste_share = batch.quantity ? estimated_waste_units / batch.quantity : 0
-  const is_at_risk = Number(batch.quantity) > predicted_sales
+  const is_at_risk = distance >= 0 && has_demand_data && Number(batch.quantity) > predicted_sales
   const recommended_discount_percent = !is_at_risk ? 0 : waste_share <= 0.15 ? 20 : waste_share <= 0.35 ? 35 : 50
   const estimated_sell_through = batch.quantity ? Math.max(0, Math.min(100, Math.round((Number(batch.quantity) - estimated_waste_units) / Number(batch.quantity) * 100))) : 100
   const thermal_variance = Number((Number(batch.current_temp) - Number(product.optimal_temp)).toFixed(1))
@@ -64,19 +70,32 @@ function riskFor(store, product, batch) {
   const model_confidence = history.length >= 7 ? 78 : history.length ? 48 : Number(product.baseline_daily_demand) > 0 ? 35 : 25
   const spoilage_risk_factor = waste_share * 2 + Math.max(0, thermal_variance) * .035 + (1 - model_confidence / 100) * .3
   const spoilage_probability = Number(Math.min(99, Math.max(1, 100 * (1 - Math.exp(-spoilage_risk_factor)))).toFixed(1))
-  const explanation = `AI pulled expiry forward by ${thermal_days} day(s) due to ${thermal_variance >= 0 ? '+' : ''}${thermal_variance}°C thermal variance; predicted ${estimated_sell_through}% sell-through leaves ~${estimated_waste_units} units at risk.`
-  return { product_id: product.id, days_remaining: days, predicted_sales: Number(predicted_sales.toFixed(2)), estimated_waste_units, recommended_discount_percent, is_at_risk, daily_forecast: forecasts, spoilage_probability, model_confidence, explanation }
+  const explanation = distance < 0 ? 'This batch has passed its effective expiry. Review it for disposal.' : !has_demand_data ? 'No sales history or demand baseline is available. Record sales to assess sell-through.' : `AI pulled expiry forward by ${thermal_days} day(s) due to ${thermal_variance >= 0 ? '+' : ''}${thermal_variance}°C thermal variance; predicted ${estimated_sell_through}% sell-through leaves ~${estimated_waste_units} units at risk.`
+  return { product_id: product.id, days_remaining: days, predicted_sales: Number(predicted_sales.toFixed(2)), estimated_waste_units, recommended_discount_percent, is_at_risk, has_demand_data, daily_forecast: forecasts, spoilage_probability, model_confidence, explanation }
 }
 
 function dashboard(store) {
-  const batches = store.batches.map((batch) => {
-    const product = store.products.find((item) => item.id === batch.product_id)
-    if (!product) return null
-    const predicted_expiry = effectiveExpiry(batch, product)
-    const waste_risk = riskFor(store, product, { ...batch, predicted_expiry })
-    const status = batch.disposed ? 'DISPOSED' : waste_risk.days_remaining <= 2 && waste_risk.is_at_risk ? 'CRITICAL' : waste_risk.is_at_risk ? 'AT_RISK' : 'HEALTHY'
+  const products = new Map(store.products.map((product) => [product.id, product]))
+  const histories = new Map()
+  for (const sale of store.sales) {
+    if (!histories.has(sale.product_id)) histories.set(sale.product_id, [])
+    histories.get(sale.product_id).push(sale)
+  }
+  for (const history of histories.values()) history.sort((a, b) => a.date.localeCompare(b.date))
+  const ordered = store.batches.filter((batch) => products.has(batch.product_id))
+    .map((batch) => ({ ...batch, predicted_expiry: effectiveExpiry(batch, products.get(batch.product_id)) }))
+    .sort((a, b) => a.predicted_expiry.localeCompare(b.predicted_expiry) || a.printed_expiry.localeCompare(b.printed_expiry) || a.id - b.id)
+  const ahead = new Map()
+  const batches = ordered.map((batch) => {
+    const product = products.get(batch.product_id)
+    const predicted_expiry = batch.predicted_expiry
+    const waste_risk = riskFor(product, batch, ahead.get(product.id) || 0, histories.get(product.id) || [])
+    if (!batch.disposed && predicted_expiry >= localToday() && batch.printed_expiry >= localToday()) {
+      ahead.set(product.id, (ahead.get(product.id) || 0) + Math.max(0, Number(batch.quantity)))
+    }
+    const status = batch.disposed ? 'DISPOSED' : Number(batch.quantity) <= 0 ? 'OUT_OF_STOCK' : predicted_expiry < localToday() ? 'EXPIRED' : !waste_risk.has_demand_data ? 'UNASSESSED' : waste_risk.is_at_risk && (waste_risk.days_remaining <= 2 || waste_risk.estimated_waste_units / batch.quantity >= .5) ? 'CRITICAL' : waste_risk.is_at_risk ? 'AT_RISK' : 'HEALTHY'
     return { ...batch, product_name: product.name, sku: product.sku, category: product.category, image_url: product.image_url || '', base_price: product.base_price, optimal_temp: product.optimal_temp, predicted_expiry, status, waste_risk }
-  }).filter(Boolean).sort((a, b) => a.predicted_expiry.localeCompare(b.predicted_expiry) || a.id - b.id)
+  }).filter(Boolean).sort((a, b) => a.predicted_expiry.localeCompare(b.predicted_expiry) || a.printed_expiry.localeCompare(b.printed_expiry) || a.id - b.id)
   const activeBatches = batches.filter((batch) => !batch.disposed && batch.quantity > 0)
   const atRisk = activeBatches.filter((batch) => ['AT_RISK', 'CRITICAL'].includes(batch.status))
   return {
@@ -286,6 +305,7 @@ async function routeLocalApi(input, init = {}) {
     if (!batch) return errorResponse('Batch not found.', 404)
     const product = store.products.find((item) => item.id === batch.product_id)
     const enriched = dashboard(store).batches.find((item) => item.id === batch.id)
+    if (!['AT_RISK', 'CRITICAL'].includes(enriched.status)) return errorResponse('This batch is not eligible for a markdown.', 409)
     const discount_percent = enriched.waste_risk.recommended_discount_percent || 20
     batch.markdown_percent = discount_percent
     record(store, 'MARKDOWN_APPLIED', product, batch, -batch.quantity, `${discount_percent}% dynamic markdown applied.`, enriched.waste_risk.estimated_waste_units * product.base_price * discount_percent / 100)

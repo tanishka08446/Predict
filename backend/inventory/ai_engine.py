@@ -63,17 +63,32 @@ def _forecast(history, future_dates, markdown_percent=0, baseline_daily_demand=0
     demand_lift = max(1, (1-markdown_percent/100) ** elasticity)
     return [max(0,float(v)*demand_lift) for v in predicted], confidence
 
-def calculate_waste_risk(product_id, batch_qty, effective_expiry, sales_history, *, as_of=None, optimal_temp=None, current_temp=None, printed_expiry=None, markdown_percent=0, baseline_daily_demand=0):
+def calculate_waste_risk(product_id, batch_qty, effective_expiry, sales_history, *, as_of=None, optimal_temp=None, current_temp=None, printed_expiry=None, markdown_percent=0, baseline_daily_demand=0, prior_stock=0):
     today = _date(as_of or date.today()); expiry = _date(effective_expiry); days=max(0,(expiry-today).days); qty=max(0,int(batch_qty))
-    history=_daily_history(sales_history, product_id); future=[today+timedelta(days=i) for i in range(days)]
+    history=_daily_history(sales_history, product_id)
+    has_data=not history.empty or float(baseline_daily_demand or 0)>0
+    # The printed/predicted expiry is a sell-by date, so today and the expiry
+    # day both have a selling window. Already expired stock has none.
+    future=[today+timedelta(days=i) for i in range(days+1 if expiry >= today else 0)]
     forecast, confidence=_forecast(history,future,markdown_percent,baseline_daily_demand)
+    # Product-level demand goes to earlier FEFO batches first.
+    ahead=max(0, float(prior_stock)); allocated=[]
+    for demand in forecast:
+        used=min(ahead, demand); ahead-=used; allocated.append(max(0, demand-used))
+    forecast=allocated
     sales=sum(forecast); waste=max(0,qty-int(min(qty,sales))); share=waste/qty if qty else 0
     discount=0 if waste==0 else 20 if share<=.15 else 35 if share<=.35 else 50
-    status="HEALTHY" if waste==0 else "CRITICAL" if days<=2 or share>=.5 else "AT_RISK"
+    status="EXPIRED" if expiry < today and qty else "UNASSESSED" if qty and not has_data else "HEALTHY" if waste==0 else "CRITICAL" if days<=2 or share>=.5 else "AT_RISK"
+    if status == "UNASSESSED":
+        waste=0; share=0
     thermal_variance=round(float(current_temp)-float(optimal_temp),1) if optimal_temp is not None and current_temp is not None else 0
     thermal_days=max(0,(_date(printed_expiry)-expiry).days) if printed_expiry else 0
     probability=round(min(99,max(1,100*(1-exp(-max(0,share*2 + max(0,thermal_variance)*.035 + (1-confidence)*.3))))),1)
-    explanation=f"AI pulled expiry forward by {thermal_days} day(s) due to {thermal_variance:+.1f}°C thermal variance; predicted {round(100*(1-share))}% sell-through leaves ~{waste} units at risk."
+    explanation=("No sales history or demand baseline is available. Record sales to assess sell-through." if status == "UNASSESSED" else
+        "This batch has passed its effective expiry. Review it for disposal." if status == "EXPIRED" else
+        f"AI pulled expiry forward by {thermal_days} day(s) due to {thermal_variance:+.1f}°C thermal variance; predicted {round(100*(1-share))}% sell-through leaves ~{waste} units at risk.")
     return {"product_id":product_id,"status":status,"days_remaining":days,"predicted_sales":round(sales,2),"estimated_waste_units":waste,
-        "recommended_discount_percent":discount,"daily_forecast":[{"date":d.isoformat(),"predicted_units":round(v,2)} for d,v in zip(future,forecast)],
+        "recommended_discount_percent":0 if status in ("EXPIRED","UNASSESSED") else discount,
+        "has_demand_data":has_data,
+        "daily_forecast":[{"date":d.isoformat(),"predicted_units":round(v,2)} for d,v in zip(future,forecast)],
         "spoilage_probability":probability,"model_confidence":round(confidence*100,1),"explanation":explanation}

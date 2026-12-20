@@ -25,11 +25,21 @@ from .permissions import HasAccount
 def _sales(product_id):
     return list(SalesLog.objects.filter(product_id=product_id).order_by("date"))
 
-def _risk(batch, history=None):
+def _prior_stock(batch):
+    if batch.predicted_expiry < date.today() or batch.printed_expiry < date.today(): return 0
+    earlier=Q(predicted_expiry__lt=batch.predicted_expiry) | Q(predicted_expiry=batch.predicted_expiry, printed_expiry__lt=batch.printed_expiry)
+    same=Q(predicted_expiry=batch.predicted_expiry, printed_expiry=batch.printed_expiry)
+    earlier |= same & (Q(pk__lt=batch.pk) if batch.pk else Q())
+    return sum(Batch.objects.filter(product_id=batch.product_id, disposed=False, quantity__gt=0,
+        predicted_expiry__gte=date.today(), printed_expiry__gte=date.today()).filter(earlier)
+        .exclude(pk=batch.pk).values_list("quantity", flat=True))
+
+def _risk(batch, history=None, prior_stock=None):
     return calculate_waste_risk(batch.product_id, batch.quantity, batch.predicted_expiry,
         history if history is not None else _sales(batch.product_id), optimal_temp=batch.product.optimal_temp,
         current_temp=batch.current_temp, printed_expiry=batch.printed_expiry, markdown_percent=batch.markdown_percent or 0,
-        baseline_daily_demand=batch.product.baseline_daily_demand)
+        baseline_daily_demand=batch.product.baseline_daily_demand,
+        prior_stock=_prior_stock(batch) if prior_stock is None else prior_stock)
 
 def _recalc(batch, product, history=None):
     batch.predicted_expiry = predict_effective_expiry(batch.printed_expiry, batch.received_date, product.optimal_temp, batch.current_temp)
@@ -39,12 +49,15 @@ def _recalc(batch, product, history=None):
 
 def _dashboard(store):
     products = list(Product.objects.filter(store=store).order_by("name"))
-    batches = list(Batch.objects.filter(product__store=store, disposed=False).select_related("product"))
+    batches = list(Batch.objects.filter(product__store=store, disposed=False).select_related("product").order_by("predicted_expiry", "printed_expiry", "id"))
     sales = {p.id: _sales(p.id) for p in products}
     rows, inventory_value, risk_value, savings, waste_units = [], 0, 0, 0, 0
+    ahead={}
     for b in batches:
         p = b.product
-        risk = _risk(b, sales[p.id]); value = b.quantity * p.base_price
+        risk = _risk(b, sales[p.id], ahead.get(p.id, 0)); value = b.quantity * p.base_price
+        if b.predicted_expiry >= date.today() and b.printed_expiry >= date.today():
+            ahead[p.id]=ahead.get(p.id,0)+max(0,b.quantity)
         inventory_value += value
         at_risk = risk["status"] in ("AT_RISK", "CRITICAL")
         units = int(risk["estimated_waste_units"]); discount = int(risk["recommended_discount_percent"])
@@ -61,6 +74,7 @@ def _dashboard(store):
                 "estimated_waste_units": units, "recommended_discount_percent": discount,
                 "days_remaining": risk["days_remaining"], "daily_forecast": risk["daily_forecast"],
                 "spoilage_probability": risk["spoilage_probability"], "model_confidence": risk["model_confidence"],
+                "has_demand_data": risk["has_demand_data"],
                 "explanation": risk["explanation"]}})
     rows.sort(key=lambda r: (r["predicted_expiry"], r["printed_expiry"], r["id"]))
     return {"kpis": {"total_inventory_value": round(inventory_value, 2), "at_risk_stock_value": round(risk_value, 2),
@@ -328,7 +342,7 @@ def batch_markdown(request, batch_id):
     b = Batch.objects.filter(pk=batch_id, product__store=request.user.store, disposed=False).select_related("product").first()
     if not b: return Response({"detail": "Active batch not found."}, status=404)
     risk = _risk(b)
-    if risk["status"] == "HEALTHY": return Response({"detail": "This batch does not need a markdown."}, status=409)
+    if risk["status"] not in ("AT_RISK", "CRITICAL"): return Response({"detail": "This batch is not eligible for a markdown."}, status=409)
     disc = int(risk["recommended_discount_percent"] or 20)
     if b.markdown_percent is None:
         b.markdown_percent = disc; b.save(update_fields=["markdown_percent"])
@@ -473,7 +487,7 @@ def trigger_alerts(request):
     batches=list(Batch.objects.filter(product__store=request.user.store, disposed=False).select_related("product").order_by("predicted_expiry")); tags=[]; alerts=[]; stock={p.id:0 for p in Product.objects.filter(store=request.user.store)}
     for b in batches:
         p=b.product; stock[p.id]=stock.get(p.id,0)+b.quantity; risk=_risk(b)
-        level="CRITICAL" if risk["days_remaining"]<=2 or risk["status"]=="CRITICAL" else risk["status"]
+        level=risk["status"]
         if level not in ("AT_RISK","CRITICAL"): continue
         discount=int(risk["recommended_discount_percent"] or 20); expiry=b.predicted_expiry.isoformat(); days=max(0,int(risk["days_remaining"]))
         tags.append({"tag_id":f"batch-{b.id}","batch_id":b.id,"product_id":p.id,"sku":p.sku,"product_name":p.name,"quantity":b.quantity,"status":level,"predicted_expiry":expiry,"days_remaining":days,"discount_percent":discount,"original_price":p.base_price,"sale_price":round(p.base_price*(1-discount/100),2),"tag_text":f"{discount}% OFF · {p.name} · Batch #{b.id} · Use by {expiry}"})

@@ -6,12 +6,14 @@ const dateTime = (value) => new Intl.DateTimeFormat(undefined, { dateStyle: 'med
 const actions = [
   ['ALL', 'All Activity'], ['STOCK_ADDED', 'Stock In'], ['SALE_RECORDED', 'Sales'],
   ['MARKDOWN_APPLIED', 'Markdowns'], ['BATCH_EXPIRED_DISPOSED', 'Disposals'],
+  ['BATCH_DELETED', 'Deletions'],
 ]
 const actionStyle = {
   STOCK_ADDED: ['Stock received', 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300', Boxes],
   SALE_RECORDED: ['Sale recorded', 'bg-sky-500/10 text-sky-700 dark:text-sky-300', ArrowUpRight],
   MARKDOWN_APPLIED: ['Markdown applied', 'bg-amber-500/10 text-amber-700 dark:text-amber-300', Leaf],
   BATCH_EXPIRED_DISPOSED: ['Expired stock disposed', 'bg-red-500/10 text-red-700 dark:text-red-300', Trash2],
+  BATCH_DELETED: ['Batch deleted', 'bg-red-500/10 text-red-700 dark:text-red-300', Trash2],
   TEMP_ALERT_LOGGED: ['Temperature alert', 'bg-orange-500/10 text-orange-700 dark:text-orange-300', Activity],
 }
 

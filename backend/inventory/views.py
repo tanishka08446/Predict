@@ -344,6 +344,17 @@ def dispose_batch(request, batch_id):
     _log("BATCH_EXPIRED_DISPOSED", b.product, b, -units, units, units*b.product.base_price, "Expired stock removed from sellable inventory", request)
     return Response({"disposed_units": units, "dashboard": _dashboard(request.user.store)})
 
+@api_view(["DELETE"])
+def delete_batch(request, batch_id):
+    with transaction.atomic():
+        batch=Batch.objects.select_for_update().filter(pk=batch_id, product__store=request.user.store).select_related("product").first()
+        if not batch: return Response({"detail":"Batch not found in this store."},status=404)
+        units=batch.quantity
+        _log("BATCH_DELETED", batch.product, batch, delta=-units, units=units,
+             details="Batch record deleted by staff", request=request)
+        batch.delete()
+    return Response({"deleted_batch_id":batch_id, "dashboard":_dashboard(request.user.store)})
+
 @api_view(["GET"])
 def product_detail(request, product_id):
     obj=Product.objects.filter(pk=product_id, store=request.user.store).first()

@@ -96,3 +96,21 @@ class PortalTests(APITestCase):
         self.product.refresh_from_db()
         self.assertTrue(self.product.photo_data.startswith("data:image/jpeg;base64,"))
         self.assertTrue(response.data["image_url"].startswith("data:image/jpeg;base64,"))
+
+    def test_delete_batch_is_staff_and_store_scoped(self):
+        from .models import ActivityLog
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(self.client.delete(f"/api/batches/{self.early.id}").status_code, 403)
+        self.client.force_authenticate(user=self.staff)
+        other=Store.objects.create(name="Other", slug="other")
+        other_product=Product.objects.create(store=other, sku="OTHER", name="Other", category="Other", base_price=1, optimal_temp=4)
+        other_batch=Batch.objects.create(product=other_product, quantity=1, received_date=date.today(),
+            printed_expiry=date.today(), predicted_expiry=date.today(), current_temp=4, status="healthy")
+        self.assertEqual(self.client.delete(f"/api/batches/{other_batch.id}").status_code, 404)
+        batch_id=self.early.id
+        response=self.client.delete(f"/api/batches/{batch_id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Batch.objects.filter(pk=batch_id).exists())
+        self.assertTrue(Batch.objects.filter(pk=self.late.id).exists())
+        self.assertTrue(Product.objects.filter(pk=self.product.id).exists())
+        self.assertTrue(ActivityLog.objects.filter(store=self.store, batch_id=batch_id, action_type="BATCH_DELETED").exists())

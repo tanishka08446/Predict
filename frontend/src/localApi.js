@@ -300,6 +300,15 @@ async function routeLocalApi(input, init = {}) {
     record(store, 'BATCH_EXPIRED_DISPOSED', product, batch, -disposed_units, `${disposed_units} expired units disposed.`, -disposed_units * product.base_price)
     saveStore(store); return jsonResponse({ disposed_units, dashboard: dashboard(store) })
   }
+  const deleteMatch = path.match(/^\/api\/batches\/(\d+)$/)
+  if (deleteMatch && method === 'DELETE') {
+    const batch = store.batches.find((item) => item.id === Number(deleteMatch[1]))
+    if (!batch) return errorResponse('Batch not found.', 404)
+    const product = store.products.find((item) => item.id === batch.product_id)
+    record(store, 'BATCH_DELETED', product, batch, -batch.quantity, 'Batch record deleted by staff.')
+    store.batches = store.batches.filter((item) => item.id !== batch.id)
+    saveStore(store); return jsonResponse({ deleted_batch_id: batch.id, dashboard: dashboard(store) })
+  }
   if (path === '/api/sales' && method === 'POST') {
     const body = await parseBody(request)
     const product = store.products.find((item) => item.id === Number(body.product_id))

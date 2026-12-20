@@ -52,11 +52,13 @@ class ActivityLog(models.Model):
 
 class StaffUser(models.Model):
     role = models.CharField(max_length=12, choices=[("staff", "Staff"), ("customer", "Customer")], default="staff")
-    email = models.CharField(max_length=254, unique=True, db_index=True)
+    email = models.CharField(max_length=254, db_index=True)
     full_name = models.CharField(max_length=120)
     password_hash = models.CharField(max_length=256)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     @property
     def is_authenticated(self): return True
-    class Meta: db_table = "users"
+    class Meta:
+        db_table = "users"
+        constraints = [models.UniqueConstraint(fields=["email", "role"], name="unique_email_portal")]

@@ -39,6 +39,18 @@ class PortalTests(APITestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["user"]["role"], "customer")
 
+    @patch.dict("os.environ", {"AUTH_INVITE_CODE": "private-code"})
+    def test_same_email_can_use_both_portals(self):
+        data = {"full_name": "New User", "email": "both@example.com", "password": "long-password-123", "role": "customer"}
+        self.assertEqual(self.client.post("/api/auth/register", data).status_code, 201)
+        login = {"email": data["email"], "password": data["password"], "role": "staff"}
+        response = self.client.post("/api/auth/login", login)
+        self.assertEqual(response.data["suggested_role"], "customer")
+        data.update(role="staff", invite_code="private-code")
+        self.assertEqual(self.client.post("/api/auth/register", data).status_code, 201)
+        self.assertEqual(self.client.post("/api/auth/login", login).data["user"]["role"], "staff")
+        self.assertEqual(self.client.post("/api/auth/register", data).status_code, 409)
+
     def test_staff_import_image(self):
         self.client.force_authenticate(user=self.staff)
         content = b"Product,SKU,Category,Quantity,Unit price,Printed expiry,Product Image URL\nPear,FRU-2,Fruits,4,50,2099-01-01,https://example.com/pear.jpg\n"

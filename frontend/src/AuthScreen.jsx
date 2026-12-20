@@ -8,17 +8,21 @@ export default function AuthScreen({ onAuthenticated }) {
   const [visible, setVisible] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [suggestedRole, setSuggestedRole] = useState('')
   const change = (key) => (event) => setForm({ ...form, [key]: event.target.value })
   const authenticate = async (event, guest = false) => {
     event?.preventDefault()
-    setBusy(true); setError('')
+    setBusy(true); setError(''); setSuggestedRole('')
     try {
       const response = await fetch('/api/auth/' + (guest ? 'guest' : mode), {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...form, role }),
       })
       const result = await response.json()
-      if (!response.ok) throw new Error(result.detail || 'Could not sign in.')
+      if (!response.ok) {
+        if (result.suggested_role) setSuggestedRole(result.suggested_role)
+        throw new Error(result.detail || 'Could not sign in.')
+      }
       if (result.access_token) localStorage.setItem('freshstock-access-token', result.access_token)
       onAuthenticated(result.user)
     } catch (cause) { setError(cause.message || 'Service unavailable.') } finally { setBusy(false) }
@@ -43,6 +47,8 @@ export default function AuthScreen({ onAuthenticated }) {
           {mode === 'register' && role === 'staff' && <label className="block text-xs font-semibold">Staff invite code<input required value={form.invite_code} onChange={change('invite_code')} className="control mt-1.5 h-11 w-full px-3"/>{window.__FRESHSTOCK_LOCAL_MODE__ && <span className="mt-1 block text-muted">Demo code: demo-access</span>}</label>}
           <label className="block text-xs font-semibold">Password<span className="relative mt-1.5 block"><LockKeyhole className="absolute left-3 top-3 text-muted" size={16}/><input required minLength={mode === 'register' ? 10 : 1} type={visible ? 'text' : 'password'} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} value={form.password} onChange={change('password')} className="control h-11 w-full pl-10 pr-10"/><button type="button" aria-label="Toggle password visibility" onClick={() => setVisible(!visible)} className="absolute right-3 top-3 text-muted">{visible ? <EyeOff size={16}/> : <Eye size={16}/>}</button></span>{mode === 'register' && <span className="mt-1 block text-muted">At least 10 characters</span>}</label>
           {error && <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">{error}</p>}
+          {suggestedRole && <button type="button" onClick={() => { setRole(suggestedRole); setMode('login'); setError(''); setSuggestedRole('') }} className="text-xs font-semibold text-forest underline dark:text-accent">Switch to {suggestedRole === 'staff' ? 'Staff' : 'Customer'} sign in</button>}
+          {mode === 'register' && error.includes('already has an account') && <button type="button" onClick={() => { setMode('login'); setError('') }} className="text-xs font-semibold text-forest underline dark:text-accent">Go to sign in</button>}
           <button disabled={busy} className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-forest text-sm font-semibold text-white disabled:opacity-60">{mode === 'login' ? 'Sign in' : 'Create account'} <ArrowRight size={16}/></button>
         </form>
         {window.__FRESHSTOCK_LOCAL_MODE__ && role === 'customer' && <button type="button" disabled={busy} onClick={() => authenticate(null, true)} className="mt-3 h-11 w-full rounded-xl border border-line text-sm font-semibold text-forest dark:text-accent">Continue as Guest Shopper</button>}

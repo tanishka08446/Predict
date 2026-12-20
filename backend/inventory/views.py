@@ -91,15 +91,26 @@ def auth_register(request):
     if role not in ("staff", "customer"): return Response({"detail":"Invalid account role."},status=400)
     if role == "staff" and (not invite or not secrets.compare_digest(str(request.data.get("invite_code") or ""), invite)):
         return Response({"detail":"A valid store invite code is required."},status=403)
-    if StaffUser.objects.filter(email=email).exists(): return Response({"detail":"An account with this email already exists."},status=409)
+    if StaffUser.objects.filter(email=email, role=role).exists(): return Response({"detail":"An account with this email already exists in this portal. Choose Sign in."},status=409)
     user=StaffUser.objects.create(email=email,full_name=name,password_hash=make_password(password),role=role)
     return Response({"user":_public_user(user), "access_token":issue_access_token(user)},status=201)
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def auth_login(request):
-    user=StaffUser.objects.filter(email=str(request.data.get("email", "")).strip().lower(),is_active=True).first()
-    if not user or not check_password(str(request.data.get("password", "")),user.password_hash): return Response({"detail":"Email or password is incorrect."},status=401)
+    role=request.data.get("role")
+    if role and role not in ("staff", "customer"): return Response({"detail":"Invalid account role."},status=400)
+    users=StaffUser.objects.filter(email=str(request.data.get("email", "")).strip().lower(),is_active=True)
+    if role: users=users.filter(role=role)
+    elif users.count() > 1: return Response({"detail":"Choose the staff or customer portal to sign in."},status=400)
+    user=users.first()
+    password=str(request.data.get("password", ""))
+    if not user or not check_password(password,user.password_hash):
+        if role:
+            other=StaffUser.objects.filter(email=str(request.data.get("email", "")).strip().lower(),is_active=True).exclude(role=role).first()
+            if other and check_password(password, other.password_hash):
+                return Response({"detail":"Your password matches the other portal.", "suggested_role":other.role},status=403)
+        return Response({"detail":"Email or password is incorrect."},status=401)
     if request.data.get("role") and request.data["role"] != user.role: return Response({"detail":"This account belongs to the other portal."},status=403)
     return Response({"user":_public_user(user), "access_token":issue_access_token(user)})
 

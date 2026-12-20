@@ -117,14 +117,18 @@ async function routeLocalApi(input, init = {}) {
     const email = String(body.email || '').trim().toLowerCase()
     if (!email || !body.password) return errorResponse('Email and password are required.')
     const hash = await passwordDigest(body.password)
-    let account = accounts.find((item) => item.email === email)
+    let account = accounts.find((item) => item.email === email && item.role === role)
     if (path.endsWith('register')) {
       if (!body.full_name || body.password.length < 10) return errorResponse('Name and a password of at least 10 characters are required.')
       if (role === 'staff' && body.invite_code !== 'demo-access') return errorResponse('A valid staff invite code is required.', 403)
-      if (account) return errorResponse('An account with this email already exists.', 409)
+      if (account) return errorResponse('This email already has an account in this portal. Choose Sign in.', 409)
       account = { id: crypto.randomUUID(), full_name: body.full_name, email, role, hash }
       accounts.push(account); localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts))
-    } else if (!account || account.hash !== hash || account.role !== role) return errorResponse('Email, password, or portal is incorrect.', 401)
+    } else if (!account || account.hash !== hash) {
+      const other = accounts.find((item) => item.email === email && item.role !== role && item.hash === hash)
+      if (other) return jsonResponse({ detail: 'Your password matches the other portal.', suggested_role: other.role }, 403)
+      return errorResponse('Email or password is incorrect.', 401)
+    }
     const { hash: _hash, ...user } = account
     localStorage.setItem(USER_KEY, JSON.stringify(user))
     return jsonResponse({ user }, path.endsWith('register') ? 201 : 200)

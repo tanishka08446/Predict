@@ -100,7 +100,7 @@ The dashboard’s **AI Engine Status & Explainability** panel lists the model co
 
 Choose **Staff / Salesman** or **Customer / Shopper** on the sign-in screen. Staff registration requires the configured `AUTH_INVITE_CODE`. Customers can register without a code. The GitHub Pages browser demo also offers guest shopping and uses `demo-access` for local staff registration.
 
-Staff can import Excel/CSV inventory or choose **Load 2,000-product image catalog**. The catalog is optional. Existing SKUs retain their stock and receive the supplied image URL. CSV columns can include `Product Image URL` or `image_url`. Product photos load lazily and use category fallbacks when unavailable.
+Staff can import Excel/CSV inventory using **Import Excel** and download the visible inventory using **Export Excel**. CSV columns can include `Product Image URL` or `image_url`. Product photos load lazily and use category fallbacks when unavailable.
 
 Customers see the storefront, department and deal filters, cart, and order action. Orders deduct unexpired stock in FEFO order through `POST /api/sales`. Staff-only endpoints require a staff account. Django migrations add account roles, product images, and temperature simulation baselines. Run `python manage.py migrate` when upgrading.
 

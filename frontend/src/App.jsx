@@ -13,7 +13,7 @@ import { ProductImage } from './ProductImage.jsx'
 import { useCurrency } from './context/CurrencyContext.jsx'
 import {
   Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Boxes, CalendarDays,
-  Check, ChevronDown, CircleHelp, Clock3, FileClock, FileSpreadsheet, LayoutDashboard, Leaf, LogOut, Moon, Package, RefreshCw, ShoppingBag, ShoppingCart, X,
+  Check, ChevronDown, CircleHelp, Clock3, FileClock, LayoutDashboard, Leaf, LogOut, Moon, Package, RefreshCw, ShoppingBag, ShoppingCart, X,
   Search, Settings2, ShieldCheck, Sparkles, Sun, Thermometer, TrendingUp, Truck, Zap,
 } from 'lucide-react'
 
@@ -106,7 +106,6 @@ function InventoryDashboard({ user, onLogout, onUserChanged }) {
   const [toast, setToast] = useState('')
   const [addStockOpen, setAddStockOpen] = useState(false)
   const [csvImportOpen, setCsvImportOpen] = useState(false)
-  const [datasetLoading, setDatasetLoading] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [photoProduct, setPhotoProduct] = useState(null)
   const [currentPage, setCurrentPage] = useState(() => window.location.hash === '#history' ? 'history' : 'overview')
@@ -306,84 +305,6 @@ function InventoryDashboard({ user, onLogout, onUserChanged }) {
     } catch (error) { setToast(error.message || 'Could not clear store data') }
   }
 
-  const importImageCatalog = async () => {
-    if (!window.confirm('Import the supplied 2,000-product catalog? Existing SKUs will keep their stock and receive the supplied image URL.')) return
-    setDatasetLoading(true)
-    try {
-      const response = await fetch(`${import.meta.env.BASE_URL}data/freshstock-2000-products-with-images.csv`)
-      if (!response.ok) throw new Error('Catalog file could not be loaded.')
-      const form = new FormData()
-      form.append('file', new File([await response.blob()], 'freshstock-catalog.csv', { type: 'text/csv' }))
-      form.append('skip_existing', '1')
-      const imported = await fetch('/api/import-inventory-csv', { method: 'POST', credentials: 'include', body: form })
-      const result = await imported.json()
-      if (!imported.ok) throw new Error(result.detail || 'Catalog import failed.')
-      acceptDashboard(result.dashboard)
-      setToast(`${result.imported_batches ?? result.created_batches ?? 0} new batches imported · product images updated`)
-      window.setTimeout(() => setToast(''), 6000)
-    } catch (error) { setToast(error.message || 'Catalog import failed.') }
-    finally { setDatasetLoading(false) }
-  }
-
-  const importMallDataset = async () => {
-    const datasetProductCount = dashboard.products.filter((product) => /^(MALL-)?(FRU|VEG|DAI|NUT|SPC|CHP|CHC|BKB)-\d+$/i.test(product.sku || '')).length
-    if (datasetProductCount >= 1000) {
-      setToast('The 1,000-row mall dataset is already in this store.')
-      window.setTimeout(() => setToast(''), 4000)
-      return
-    }
-    if (!window.confirm('Import all 1,000 rows from the supplied mall dataset? This adds inventory batches and keeps your existing stock.')) return
-    setDatasetLoading(true)
-    try {
-      const fileResponse = await fetch(`${import.meta.env.BASE_URL}data/freshstock-1000-mall-import.csv`)
-      if (!fileResponse.ok) throw new Error('The supplied dataset could not be loaded.')
-      const fileText = (await fileResponse.text()).replace(/^\uFEFF/, '')
-      const parseCsvLine = (line) => {
-        const cells = []; let value = ''; let quoted = false
-        for (let index = 0; index < line.length; index += 1) {
-          const character = line[index]
-          if (character === '"' && line[index + 1] === '"' && quoted) { value += '"'; index += 1 }
-          else if (character === '"') quoted = !quoted
-          else if (character === ',' && !quoted) { cells.push(value); value = '' }
-          else value += character
-        }
-        cells.push(value)
-        return cells
-      }
-      const lines = fileText.split(/\r?\n/).filter(Boolean)
-      const headers = parseCsvLine(lines.shift() || '')
-      const skuColumn = headers.indexOf('sku')
-      const nameColumn = headers.indexOf('product_name')
-      const existingProducts = new Map(dashboard.products.map((product) => [String(product.sku).toLowerCase(), product]))
-      let skuConflicts = 0
-      const quoteCsv = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`
-      const safeCsv = [headers.map(quoteCsv).join(','), ...lines.map((line) => {
-        const row = parseCsvLine(line)
-        const sku = String(row[skuColumn] || '')
-        const existing = existingProducts.get(sku.toLowerCase())
-        const normalizeName = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '')
-        if (existing && normalizeName(existing.name) !== normalizeName(row[nameColumn])) {
-          row[skuColumn] = `MALL-${sku}`
-          skuConflicts += 1
-        }
-        return row.map(quoteCsv).join(',')
-      })].join('\r\n')
-      const fileBlob = new Blob([`\uFEFF${safeCsv}`], { type: 'text/csv;charset=utf-8' })
-      const form = new FormData()
-      form.append('file', new File([fileBlob], 'freshstock-1000-mall-import.csv', { type: 'text/csv' }))
-      const response = await fetch('/api/import-inventory-csv', { method: 'POST', credentials: 'include', body: form })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.detail || 'Dataset import failed.')
-      acceptDashboard(result.dashboard)
-      const count = result.imported_batches ?? result.created_batches ?? 1000
-      setToast(`${count} mall dataset batches imported · existing stock kept${skuConflicts ? ` · ${skuConflicts} conflicting SKU prefixed MALL-` : ''}`)
-      window.setTimeout(() => setToast(''), 6000)
-    } catch (error) {
-      setToast(error.message || 'Dataset import failed')
-      window.setTimeout(() => setToast(''), 6000)
-    } finally { setDatasetLoading(false) }
-  }
-
   const disposeBatch = async (batch) => {
     if (!window.confirm(`Dispose all ${batch.quantity} units of ${batch.product_name}, batch #${batch.id}?`)) return
     try {
@@ -445,9 +366,9 @@ function InventoryDashboard({ user, onLogout, onUserChanged }) {
           </div>
         </details>
 
-        {batches.length === 0 ? <section className="onboarding-panel mt-5 panel overflow-hidden p-6 sm:p-9"><div className="mx-auto max-w-3xl text-center"><span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-forest/10 text-forest dark:text-accent"><Boxes size={24} /></span><p className="mt-5 text-[9px] font-bold uppercase tracking-[.18em] text-forest dark:text-accent">Store onboarding</p><h2 className="mt-2 text-xl font-semibold tracking-tight text-main sm:text-2xl">Your inventory starts here</h2><p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-muted">This clean workspace has no sample stock. Add a first shipment and try each step of the inventory workflow yourself.</p><div className="mt-6 grid gap-3 text-left sm:grid-cols-2 xl:grid-cols-5">{[['01','Add stock','Enter a product and its batch details.'],['02','FEFO & AI expiry','See predicted expiry and sell-through risk.'],['03','Storage temperature','Enter the shipment temperature to calculate expiry risk.'],['04','Dynamic markdowns','Apply suggested discounts to at-risk batches.'],['05','History log','Review every stock, sale, and markdown action.']].map(([step,title,description]) => <article key={step} className="rounded-2xl border border-line bg-subtle/45 p-3.5"><span className="text-[9px] font-bold tracking-widest text-forest dark:text-accent">{step}</span><h3 className="mt-2 text-[10px] font-semibold text-main">{title}</h3><p className="mt-1 text-[9px] leading-relaxed text-muted">{description}</p></article>)}</div><div className="mt-6 grid gap-3 sm:grid-cols-2"><button onClick={() => setAddStockOpen(true)} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-2xl bg-forest px-5 py-4 text-xs font-semibold text-white transition hover:bg-forest-dark"><Package size={19} />Add First Batch</button><button onClick={() => setCsvImportOpen(true)} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-2xl border border-line bg-subtle/60 px-5 py-4 text-xs font-semibold text-main transition hover:border-forest/30 hover:bg-subtle"><FileClock size={19} />Import Excel inventory</button></div><button type="button" onClick={importImageCatalog} disabled={datasetLoading} className="mt-4 inline-flex items-center gap-2 rounded-xl border border-line bg-panel px-4 py-3 text-xs font-semibold text-forest dark:text-accent"><FileSpreadsheet size={15}/>Load 2,000-product image catalog</button><p className="mt-5 text-[9px] text-muted">{window.__FRESHSTOCK_LOCAL_MODE__ ? 'Browser demo: changes are saved only in this browser using local storage.' : 'Freshstock will calculate expiry and FEFO priority as batches arrive.'}</p><details className="mt-6 rounded-xl border border-line bg-subtle/40 p-4 text-left"><summary className="cursor-pointer text-[10px] font-semibold text-muted">Store settings · sample data and cleanup</summary><div className="mt-3 flex flex-wrap items-center justify-between gap-3"><div><p className="text-[10px] font-semibold text-main">Sample data is optional</p><p className="mt-1 text-[9px] text-muted">Only use it for a practice walkthrough. It will not load automatically.</p></div><button onClick={loadDemoData} disabled={dashboard.products.length > 0} className="control h-9 px-3 text-[10px] font-semibold disabled:opacity-50">Load Sample Demo Data</button></div><div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3"><p className="text-[9px] text-muted">Clear removes products, stock, sales, and audit history. Staff accounts remain.</p><button onClick={clearStoreData} className="rounded-lg border border-red-500/20 px-3 py-2 text-[9px] font-semibold text-red-700 hover:bg-red-500/5 dark:text-red-300">Clear All Store Data</button></div></details></div></section> : <section className="mt-5 grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+        {batches.length === 0 ? <section className="onboarding-panel mt-5 panel overflow-hidden p-6 sm:p-9"><div className="mx-auto max-w-3xl text-center"><span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-forest/10 text-forest dark:text-accent"><Boxes size={24} /></span><p className="mt-5 text-[9px] font-bold uppercase tracking-[.18em] text-forest dark:text-accent">Store onboarding</p><h2 className="mt-2 text-xl font-semibold tracking-tight text-main sm:text-2xl">Your inventory starts here</h2><p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-muted">This clean workspace has no sample stock. Add a first shipment and try each step of the inventory workflow yourself.</p><div className="mt-6 grid gap-3 text-left sm:grid-cols-2 xl:grid-cols-5">{[['01','Add stock','Enter a product and its batch details.'],['02','FEFO & AI expiry','See predicted expiry and sell-through risk.'],['03','Storage temperature','Enter the shipment temperature to calculate expiry risk.'],['04','Dynamic markdowns','Apply suggested discounts to at-risk batches.'],['05','History log','Review every stock, sale, and markdown action.']].map(([step,title,description]) => <article key={step} className="rounded-2xl border border-line bg-subtle/45 p-3.5"><span className="text-[9px] font-bold tracking-widest text-forest dark:text-accent">{step}</span><h3 className="mt-2 text-[10px] font-semibold text-main">{title}</h3><p className="mt-1 text-[9px] leading-relaxed text-muted">{description}</p></article>)}</div><div className="mt-6 grid gap-3 sm:grid-cols-2"><button onClick={() => setAddStockOpen(true)} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-2xl bg-forest px-5 py-4 text-xs font-semibold text-white transition hover:bg-forest-dark"><Package size={19} />Add First Batch</button><button onClick={() => setCsvImportOpen(true)} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-2xl border border-line bg-subtle/60 px-5 py-4 text-xs font-semibold text-main transition hover:border-forest/30 hover:bg-subtle"><FileClock size={19} />Import Excel inventory</button></div><p className="mt-5 text-[9px] text-muted">{window.__FRESHSTOCK_LOCAL_MODE__ ? 'Browser demo: changes are saved only in this browser using local storage.' : 'Freshstock will calculate expiry and FEFO priority as batches arrive.'}</p><details className="mt-6 rounded-xl border border-line bg-subtle/40 p-4 text-left"><summary className="cursor-pointer text-[10px] font-semibold text-muted">Store settings · sample data and cleanup</summary><div className="mt-3 flex flex-wrap items-center justify-between gap-3"><div><p className="text-[10px] font-semibold text-main">Sample data is optional</p><p className="mt-1 text-[9px] text-muted">Only use it for a practice walkthrough. It will not load automatically.</p></div><button onClick={loadDemoData} disabled={dashboard.products.length > 0} className="control h-9 px-3 text-[10px] font-semibold disabled:opacity-50">Load Sample Demo Data</button></div><div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3"><p className="text-[9px] text-muted">Clear removes products, stock, sales, and audit history. Staff accounts remain.</p><button onClick={clearStoreData} className="rounded-lg border border-red-500/20 px-3 py-2 text-[9px] font-semibold text-red-700 hover:bg-red-500/5 dark:text-red-300">Clear All Store Data</button></div></details></div></section> : <section className="mt-5 grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
           <div className="min-w-0 space-y-6 xl:col-span-8"><div id="inventory" className="panel min-w-0 p-4 sm:p-5">
-            <div className="mb-4 flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2"><h2 className="text-[15px] font-semibold tracking-[-.025em] text-main">FEFO smart inventory</h2><span className="rounded-md bg-forest/10 px-2 py-1 text-[8px] font-bold tracking-[.1em] text-forest dark:text-accent">AI MONITORED</span></div><p className="mt-1 text-[11px] text-muted">First-expired, first-out · sorted by predicted expiry</p></div><div className="flex flex-wrap gap-2"><button type="button" onClick={importImageCatalog} disabled={datasetLoading} className="inline-flex items-center gap-1.5 rounded-lg border border-forest/20 bg-forest/[.04] px-3 py-2 text-[10px] font-semibold text-forest disabled:opacity-60 dark:text-emerald-300"><FileSpreadsheet size={12}/>Load 2,000-product image catalog</button><button type="button" onClick={importMallDataset} disabled={datasetLoading} className="inline-flex items-center gap-1.5 rounded-lg border border-forest/20 bg-forest/[.04] px-3 py-2 text-[10px] font-semibold text-forest transition hover:bg-forest/10 disabled:opacity-60 dark:text-emerald-300" title="Add all rows from the supplied 1,000-product dataset to this store">{datasetLoading ? <RefreshCw size={12} className="animate-spin" /> : <FileSpreadsheet size={12} />}{datasetLoading ? 'Importing dataset…' : 'Load 1,000-row dataset'}</button><button type="button" onClick={() => setCsvImportOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-[10px] font-semibold text-muted transition hover:bg-subtle"><FileClock size={12} />Import Excel</button><button type="button" onClick={exportInventory} disabled={!shown.length} className="inline-flex items-center rounded-lg border border-line px-3 py-2 text-[10px] font-semibold text-muted transition hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50" title={`Download ${shown.length} visible inventory rows as an Excel workbook`}>Export Excel <ArrowUpRight size={12} className="ml-1 inline" /></button></div></div>
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2"><h2 className="text-[15px] font-semibold tracking-[-.025em] text-main">FEFO smart inventory</h2><span className="rounded-md bg-forest/10 px-2 py-1 text-[8px] font-bold tracking-[.1em] text-forest dark:text-accent">AI MONITORED</span></div><p className="mt-1 text-[11px] text-muted">First-expired, first-out · sorted by predicted expiry</p></div><div className="flex flex-wrap gap-2"><button type="button" onClick={() => setCsvImportOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-[10px] font-semibold text-muted transition hover:bg-subtle"><FileClock size={12} />Import Excel</button><button type="button" onClick={exportInventory} disabled={!shown.length} className="inline-flex items-center rounded-lg border border-line px-3 py-2 text-[10px] font-semibold text-muted transition hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50" title={`Download ${shown.length} visible inventory rows as an Excel workbook`}>Export Excel <ArrowUpRight size={12} className="ml-1 inline" /></button></div></div>
             <div className="mb-4 space-y-3"><div className="flex flex-wrap gap-2"><label className="relative min-w-[190px] flex-1"><Search size={14} className="absolute left-3 top-2.5 text-muted" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search product or SKU" className="control h-9 w-full pl-9 pr-3 text-[11px]" /></label><select aria-label="Filter by category" value={category} onChange={(event) => setCategory(event.target.value)} className="control h-9 min-w-[140px] px-3 text-[11px]">{categories.map((item) => <option key={item}>{item}</option>)}</select><button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)} className={`control inline-flex h-9 items-center gap-2 px-3 text-[11px] transition ${activeFilterCount ? 'border-forest/30 bg-forest/5 text-forest dark:text-accent' : 'text-muted'}`}><Settings2 size={13} />Filters{activeFilterCount > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-forest px-1 text-[9px] font-bold text-white">{activeFilterCount}</span>}</button></div>
               {filtersOpen && <div className="grid gap-3 rounded-xl border border-line bg-subtle/60 p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"><label className="space-y-1.5"><span className="block text-[9px] font-semibold uppercase tracking-wide text-muted">Batch status</span><select aria-label="Filter by batch status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="control h-9 w-full px-2.5 text-[10px]"><option value="ALL">All statuses</option><option value="HEALTHY">Healthy</option><option value="AT_RISK">At risk</option><option value="CRITICAL">Critical</option></select></label><label className="space-y-1.5"><span className="block text-[9px] font-semibold uppercase tracking-wide text-muted">Predicted expiry</span><select aria-label="Filter by expiry window" value={expiryFilter} onChange={(event) => setExpiryFilter(event.target.value)} className="control h-9 w-full px-2.5 text-[10px]"><option value="ALL">Any date</option><option value="3">Within 3 days</option><option value="7">Within 7 days</option><option value="14">Within 14 days</option></select></label><div className="flex items-center justify-between gap-3 sm:justify-end"><span className="text-[9px] text-muted">{shown.length} matching</span><button type="button" onClick={resetFilters} disabled={!activeFilterCount && !query} className="h-9 rounded-lg px-2 text-[10px] font-semibold text-forest hover:bg-forest/5 disabled:cursor-not-allowed disabled:text-muted">Reset filters</button></div></div>}
             </div>

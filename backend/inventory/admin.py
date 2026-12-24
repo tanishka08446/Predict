@@ -1,5 +1,9 @@
 from django.contrib import admin
-from .models import ActivityLog, Batch, Product, SalesLog, StaffUser, Store
+from .models import ActivityLog, Batch, PickupOrder, Product, SalesLog, StaffUser, Store
+
+admin.site.site_header = "Freshstock AI · Django Admin"
+admin.site.site_title = "Freshstock Administration"
+admin.site.index_title = "Store operations and database"
 
 @admin.register(Store)
 class StoreAdmin(admin.ModelAdmin):
@@ -10,9 +14,9 @@ class StoreAdmin(admin.ModelAdmin):
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    list_display = ("sku", "name", "category", "base_price", "optimal_temp", "baseline_daily_demand")
+    list_display = ("sku", "name", "category", "dispensing_class", "base_price", "optimal_temp", "baseline_daily_demand")
     search_fields = ("sku", "name", "category")
-    list_filter = ("category",)
+    list_filter = ("category", "dispensing_class")
     ordering = ("name",)
 
 @admin.register(Batch)
@@ -45,4 +49,12 @@ class StaffUserAdmin(admin.ModelAdmin):
     search_fields = ("email", "full_name")
     list_filter = ("role", "is_active")
     readonly_fields = ("password_hash", "created_at")
+    def has_add_permission(self, request): return False
+
+@admin.register(PickupOrder)
+class PickupOrderAdmin(admin.ModelAdmin):
+    list_display = ("code", "store", "customer", "status", "total", "savings", "created_at", "expires_at")
+    search_fields = ("code", "customer__email", "customer__full_name", "store__name")
+    list_filter = ("status", "store", "created_at")
+    readonly_fields = tuple(field.name for field in PickupOrder._meta.fields)
     def has_add_permission(self, request): return False

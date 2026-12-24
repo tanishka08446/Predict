@@ -10,6 +10,15 @@ The live demo opens with a clean, empty store—no sample products or batches. W
 
 GitHub Pages automatically rebuilds and publishes the frontend when changes are pushed to `main`. The Django backend instructions below are for running a private, shared store deployment.
 
+## Project core: Django and AI
+
+Freshstock has two central parts, and the staff dashboard’s **Django + AI** section explains them in the app:
+
+- **Django** is the Python web framework that handles application rules and database records. **Django REST Framework (DRF)** exposes those operations as API endpoints for the React screens. Django’s ORM maps products, batches, sales, and activity to database tables. **Django Admin** at `/admin/` lets an administrator inspect and manage those records.
+- **AI integration** means applying forecasting and image-understanding methods to store tasks. Freshstock forecasts demand from recorded sales when enough history is available, estimates expiry changes from recorded temperature, and extracts label fields using optional Gemini/OpenAI vision or local OCR. These are decision-support estimates, not verified shelf-life guarantees.
+
+Open **Django + AI** from the staff sidebar to see the request path (React → DRF → Django ORM → database), model roles, and whether the page is connected to Django or using browser demo mode. In browser demo mode, inventory stays in local browser storage; Django and scikit-learn require a running, connected backend. To demonstrate Django Admin, run the backend, create an administrator with `python manage.py createsuperuser`, then open `/admin/` and sign in with that administrator account.
+
 ## Run locally
 
 Open two terminals from the repository root. Fresh installs start with an empty product catalog and no batches.

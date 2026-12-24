@@ -13,10 +13,11 @@ import { ProductImage } from './ProductImage.jsx'
 import { expiryDistribution, forecastState, makeChartData, portfolioChartData, sellingDays } from './forecastView.js'
 import ExpiryExposure from './ExpiryExposure.jsx'
 import ManagerBrief from './ManagerBrief.jsx'
+import ProjectCore from './ProjectCore.jsx'
 import { useCurrency } from './context/CurrencyContext.jsx'
 import {
   Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Boxes, CalendarDays,
-  Check, ChevronDown, CircleHelp, Clock3, FileClock, LayoutDashboard, Leaf, LogOut, Moon, Package, RefreshCw, ShoppingBag, ShoppingCart, X,
+  Check, ChevronDown, CircleHelp, Clock3, FileClock, LayoutDashboard, Layers3, Leaf, LogOut, Moon, Package, RefreshCw, ShoppingBag, ShoppingCart, X,
   Search, Settings2, ShieldCheck, Sparkles, Sun, Thermometer, Trash2, TrendingUp, Truck, Zap,
 } from 'lucide-react'
 
@@ -109,6 +110,9 @@ function InventoryDashboard({ user, onLogout, onUserChanged }) {
     return ['grocery', 'medical', 'shopping'].includes(hashHub) ? hashHub : ['grocery', 'medical', 'shopping'].includes(savedHub) ? savedHub : 'grocery'
   })
   const [hubMenuOpen, setHubMenuOpen] = useState(false)
+  const apiOrigin = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '')
+  const djangoAdminUrl = apiOrigin ? apiOrigin + '/admin/' : ['localhost', '127.0.0.1'].includes(window.location.hostname)
+    ? 'http://' + window.location.hostname + ':8003/admin/' : '/admin/'
 
   const acceptDashboard = (data) => {
     setDashboard({ ...EMPTY_DASHBOARD, ...data, batches: data.batches || [], products: data.products || [] })
@@ -352,13 +356,14 @@ function InventoryDashboard({ user, onLogout, onUserChanged }) {
       <button type="button" onClick={() => setSettingsOpen(true)} className="mb-3 flex w-full items-center gap-2 rounded-xl border border-[#C6A77D] bg-[#F4F3EF] p-2.5 text-left text-[#2C2E2B]"><span className="grid h-8 w-8 place-items-center overflow-hidden rounded-lg bg-[#3F6A3B] text-white">{user.store?.logo_url ? <img src={user.store.logo_url} alt="" className="h-full w-full object-cover"/> : <Settings2 size={15}/>}</span><span className="min-w-0 flex-1"><strong className="block truncate text-[11px]">{user.store?.name || 'Main Store'}</strong><small className="text-[9px]">Store settings &amp; switching</small></span></button>
       <div className="relative mb-5"><button type="button" onClick={() => setHubMenuOpen((open) => !open)} aria-expanded={hubMenuOpen} className="flex w-full items-center gap-2.5 rounded-xl border border-forest/15 bg-white/65 px-3 py-2.5 text-left transition hover:border-forest/35 hover:bg-white dark:bg-white/5 dark:hover:bg-white/10"><span className="grid h-8 w-8 place-items-center rounded-lg bg-panel text-forest shadow-sm dark:text-accent"><Boxes size={15} /></span><span className="min-w-0 flex-1"><span className="block text-[10px] font-semibold text-main">{activeHub === 'medical' ? 'Medical Hub' : activeHub === 'shopping' ? 'Shopping Hub' : 'Grocery Hub'}</span><span className="mt-0.5 block text-[8px] text-muted">Inventory department · switch hub</span></span><ChevronDown size={14} className={`text-muted transition ${hubMenuOpen ? 'rotate-180' : ''}`} /></button>{hubMenuOpen && <div className="absolute left-0 right-0 top-full z-40 mt-2 rounded-xl border border-line bg-panel p-1.5 shadow-xl">{[['grocery','Grocery Hub','Food and fresh items'],['medical','Medical Hub','Pharmacy and health'],['shopping','Shopping Hub','Other store products']].map(([id,title,detail])=><button key={id} onClick={()=>selectHub(id)} className={`block w-full rounded-lg px-3 py-2.5 text-left transition hover:bg-subtle ${activeHub===id?'bg-forest/5':''}`}><span className="block text-[10px] font-semibold text-main">{title}</span><span className="mt-0.5 block text-[8px] text-muted">{detail}</span></button>)}</div>}</div>
       <p className="section-label">workspace</p>
-      <nav className="space-y-1"><a className="nav-item active" href="#overview"><LayoutDashboard size={17} />Overview</a><a className="nav-item" href="#inventory"><Boxes size={17} />FEFO Inventory<span className="nav-count">{batches.length}</span></a><a className="nav-item" href="#forecast"><TrendingUp size={17} />Predictive Analytics</a><button type="button" className="nav-item w-full" onClick={() => setAlertCenterOpen(true)}><Bell size={17} />Action Alerts<span className="ml-auto rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">{riskCount}</span></button><a className="nav-item" href="#history"><FileClock size={17} />History</a></nav>
+      <nav className="space-y-1"><a className="nav-item active" href="#overview"><LayoutDashboard size={17} />Overview</a><a className="nav-item" href="#project-core"><Layers3 size={17} />Django + AI</a><a className="nav-item" href="#inventory"><Boxes size={17} />FEFO Inventory<span className="nav-count">{batches.length}</span></a><a className="nav-item" href="#forecast"><TrendingUp size={17} />Predictive Analytics</a><button type="button" className="nav-item w-full" onClick={() => setAlertCenterOpen(true)}><Bell size={17} />Action Alerts<span className="ml-auto rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">{riskCount}</span></button><a className="nav-item" href="#history"><FileClock size={17} />History</a></nav>
       <div className="mt-auto rounded-2xl border border-line bg-subtle p-4"><span className="mb-3 grid h-8 w-8 place-items-center rounded-xl bg-panel text-forest shadow-sm"><Sparkles size={15} /></span><p className="text-xs font-semibold text-main">Less waste, more fresh.</p><p className="mt-1 text-[10px] leading-relaxed text-muted">Smart sell-through forecasts keep stock moving.</p></div>
       <div className="mt-5 flex items-center gap-2.5 border-t border-line pt-5"><div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-mint text-xs font-bold uppercase text-forest">{user.full_name.split(/\s+/).slice(0, 2).map((part) => part[0]).join('')}</div><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold text-main">{user.full_name}</p><p className="truncate text-[9px] text-muted">{user.email}</p></div><button type="button" onClick={onLogout} className="icon-button h-8 w-8 shrink-0" aria-label="Sign out" title="Sign out"><LogOut size={14} /></button></div>
     </aside>
 
-    <nav aria-label="Mobile navigation" className="fixed inset-x-3 bottom-3 z-30 grid grid-cols-5 rounded-2xl border border-line bg-panel/95 p-1.5 shadow-2xl backdrop-blur-xl lg:hidden">
+    <nav aria-label="Mobile navigation" className="fixed inset-x-3 bottom-3 z-30 grid grid-cols-6 rounded-2xl border border-line bg-panel/95 p-1.5 shadow-2xl backdrop-blur-xl lg:hidden">
       <a href="#overview" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-forest dark:text-accent"><LayoutDashboard size={16} /><span className="text-[8px] font-semibold">Home</span></a>
+      <a href="#project-core" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><Layers3 size={16}/><span className="text-[8px] font-semibold">Django + AI</span></a>
       <a href="#inventory" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><Boxes size={16} /><span className="text-[8px] font-semibold">FEFO</span></a>
       <a href="#forecast" className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><TrendingUp size={16} /><span className="text-[8px] font-semibold">Forecast</span></a>
       <button type="button" onClick={() => setAlertCenterOpen(true)} className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-muted hover:bg-subtle hover:text-main"><Bell size={16} /><span className="text-[8px] font-semibold">Alerts</span></button>
@@ -376,6 +381,7 @@ function InventoryDashboard({ user, onLogout, onUserChanged }) {
           <Metric label="Storage temperature health" value={`${coldHealth}%`} detail="Based on recorded batch temperatures" icon={Thermometer} tone="blue" warning={coldHealth < 90} />
         </section>
 
+        <ProjectCore backendLive={dataSource === 'live'} telemetry={dashboard.ai_telemetry} adminUrl={djangoAdminUrl}/>
           <ColdStorageSimulator onUpdated={acceptDashboard}/>
           <details className="panel ai-panel mt-4 overflow-hidden" open={false}>
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 sm:px-5">

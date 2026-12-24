@@ -83,8 +83,12 @@ def _dashboard(store):
         "predicted_waste_reduction_savings": round(savings, 2), "estimated_waste_units": waste_units,
         "product_count": len(products), "batch_count": len(rows)}, "batches": rows,
         "products": ProductSerializer(products, many=True).data,
-        "ai_telemetry": {"status":"online", "models":MODEL_NAMES, "forecast_model":"GradientBoostingRegressor",
-            "thermal_model":"Arrhenius-inspired Q10 degradation", "vision_model":"Gemini/OpenAI multimodal with OCR fallback"}}
+        "ai_telemetry": {"status":"online", "models":MODEL_NAMES,
+            "forecast_model":"GradientBoostingRegressor with moving-average fallback",
+            "thermal_model":"Arrhenius-inspired Q10 degradation",
+            "vision_model":("Gemini multimodal with OCR fallback" if os.getenv("AI_API_KEY") and os.getenv("AI_PROVIDER","openai").lower()=="gemini"
+                else "OpenAI multimodal with OCR fallback" if os.getenv("AI_API_KEY") or os.getenv("OPENAI_API_KEY")
+                else "Tesseract OCR and heuristic parser (configure AI_API_KEY for multimodal vision)")}}
 
 def _log(action, product, batch=None, delta=0, units=0, impact=0, details="", request=None):
     user = request.user if request and isinstance(request.user, StaffUser) else (StaffUser.objects.filter(pk=request.session.get("staff_id")).first() if request else None)

@@ -95,6 +95,7 @@ function InventoryDashboard({ user, onLogout, onUserChanged }) {
   const [selectedId, setSelectedId] = useState(undefined)
   const [dark, setDark] = useState(() => typeof window !== 'undefined' && window.localStorage.getItem('freshstock-theme') === 'dark')
   const [toast, setToast] = useState('')
+  const [markdownsApplying, setMarkdownsApplying] = useState(false)
   const [addStockOpen, setAddStockOpen] = useState(false)
   const [csvImportOpen, setCsvImportOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -244,17 +245,26 @@ function InventoryDashboard({ user, onLogout, onUserChanged }) {
     } catch (error) { setToast(error.message || 'Markdown could not be saved') }
   }
 
-  const applyAllMarkdowns = () => {
+  const applyAllMarkdowns = async () => {
     const eligible = atRiskBatches.filter((batch) => !batch.markdown_percent)
-    if (!eligible.length) return
-    Promise.all(eligible.map((batch) => fetch(`/api/batches/${batch.id}/markdown`, { method: 'POST', credentials: 'include' })))
-      .then(async (responses) => {
-        const failed = responses.find((response) => !response.ok)
-        await refreshDashboard()
-        if (failed) throw new Error('Some markdowns could not be saved. Refresh and try again.')
-        setToast(`AI markdowns recorded for ${eligible.length} batches`)
-        window.setTimeout(() => setToast(''), 5000)
-      }).catch((error) => setToast(error.message || 'Markdowns could not be saved'))
+    if (!eligible.length || markdownsApplying) return
+    setMarkdownsApplying(true)
+    try {
+      const response = await fetch('/api/apply-markdown', {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ batch_ids: eligible.map((batch) => batch.id) }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.detail || 'Could not apply AI markdowns.')
+      if (result.dashboard) acceptDashboard(result.dashboard)
+      setToast(result.count ? `AI markdowns applied to ${result.count} at-risk batches` : 'No eligible at-risk batches were found. Refresh inventory and try again.')
+      window.setTimeout(() => setToast(''), 5000)
+    } catch (error) {
+      setToast(error.message || 'AI markdowns could not be saved')
+      window.setTimeout(() => setToast(''), 5000)
+    } finally {
+      setMarkdownsApplying(false)
+    }
   }
 
   const syncLabel = dataSource === 'local' ? 'BROWSER STORE' : dataSource === 'live' ? 'LIVE INVENTORY' : dataSource === 'syncing' || dataSource === 'checking' ? 'SYNCING' : 'API OFFLINE'
@@ -411,7 +421,7 @@ function InventoryDashboard({ user, onLogout, onUserChanged }) {
           </div>
           <div id="storage" className="panel watch-panel flex min-w-0 flex-col p-5"><div className="flex items-start justify-between"><div><h2 className="text-[15px] font-semibold tracking-[-.025em] text-main">Expiry watch</h2><p className="mt-1 text-[11px] text-muted">Prioritize stock that moves first</p></div><span className="grid h-8 w-8 place-items-center rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300"><Clock3 size={15} /></span></div>
             <div className="mt-4 flex flex-1 flex-col gap-2.5">{atRiskBatches.slice(0, 4).map((batch) => { const status = statusOf(batch); const days = Math.max(0, Number(batch.waste_risk?.days_remaining) || 0); return <button key={batch.id} onClick={() => { setSelectedId(batch.id); document.getElementById('forecast')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }) }} className="group flex w-full flex-1 items-center gap-3 rounded-xl border border-line bg-subtle/60 p-3 text-left transition hover:border-forest/20 hover:bg-subtle"><span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${status === 'CRITICAL' ? 'bg-red-500/10 text-red-600 dark:text-red-400' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'}`}><AlertTriangle size={15} /></span><span className="min-w-0 flex-1"><span className="block truncate text-[10px] font-semibold text-main">{batch.product_name}</span><span className="mt-1 block text-[9px] text-muted">Batch #{batch.id} · {number(batch.quantity)} units</span></span><span className="shrink-0 text-right"><span className={`block text-[10px] font-bold ${status === 'CRITICAL' ? 'text-red-600 dark:text-red-400' : 'text-amber-700 dark:text-amber-300'}`}>{days === 0 ? (batch.predicted_expiry < localDateISO() ? 'Expired' : 'Expires today') : `${days}d left`}</span><span className="mt-1 block text-[9px] text-muted">{formatDate(batch.predicted_expiry)}</span></span></button>})}{!riskCount && <div className="space-y-2"><div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 text-xs text-emerald-700 dark:text-emerald-300">No forecasted markdown risks right now.</div>{[['EXPIRED', 'Expired batches'], ['UNASSESSED', 'Awaiting sales data'], ['TEMP_ALERT', 'Temperature alerts']].map(([key, label]) => <button key={key} type="button" onClick={() => reviewInventory(key)} className="flex w-full items-center justify-between gap-2 rounded-xl border border-line bg-panel px-3 py-2.5 text-left text-[11px] text-muted hover:bg-subtle"><span>{label}</span><strong className="text-main">{number(managerCounts[key])}</strong></button>)}</div>}</div><div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3 text-[9px] text-muted"><span>Showing {Math.min(4, riskCount)} of {number(riskCount)} in-stock at-risk batches</span><a href="#inventory" className="font-semibold text-forest hover:underline dark:text-accent">View inventory</a></div>
-            <button type="button" onClick={applyAllMarkdowns} disabled={!atRiskBatches.length || discountedCount === atRiskBatches.length} className="group mt-4 flex w-full items-center gap-2.5 rounded-xl border border-forest/10 bg-forest/[.045] p-3.5 text-left transition hover:border-forest/25 hover:bg-forest/[.08] focus:outline-none focus:ring-2 focus:ring-forest/20 disabled:cursor-default disabled:opacity-75"><span className="mt-0.5 text-forest dark:text-accent"><Sparkles size={14} /></span><span className="min-w-0 flex-1"><span className="block text-[10px] font-semibold text-main">{discountedCount === atRiskBatches.length && atRiskBatches.length ? 'AI markdowns applied' : 'Smart action'}</span><span className="mt-1 block text-[9px] leading-relaxed text-muted">{discountedCount === atRiskBatches.length && atRiskBatches.length ? `Discounts active on all ${atRiskBatches.length} at-risk batches.` : 'Apply AI Markdowns · use recommended discounts on all at-risk batches.'}</span></span><span className="shrink-0 rounded-lg bg-forest px-2.5 py-2 text-[9px] font-semibold text-white transition group-hover:bg-forest-dark">{discountedCount === atRiskBatches.length && atRiskBatches.length ? 'Applied' : 'Apply AI Markdowns'}</span></button>
+            <button type="button" onClick={applyAllMarkdowns} disabled={markdownsApplying || !atRiskBatches.some((batch) => !batch.markdown_percent)} className="group mt-4 flex w-full items-center gap-2.5 rounded-xl border border-forest/10 bg-forest/[.045] p-3.5 text-left transition hover:border-forest/25 hover:bg-forest/[.08] focus:outline-none focus:ring-2 focus:ring-forest/20 disabled:cursor-default disabled:opacity-75"><span className="mt-0.5 text-forest dark:text-accent"><Sparkles size={14} /></span><span className="min-w-0 flex-1"><span className="block text-[10px] font-semibold text-main">{markdownsApplying ? 'Applying AI markdowns…' : discountedCount === atRiskBatches.length && atRiskBatches.length ? 'AI markdowns applied' : 'Smart action'}</span><span className="mt-1 block text-[9px] leading-relaxed text-muted">{discountedCount === atRiskBatches.length && atRiskBatches.length ? `Discounts active on all ${atRiskBatches.length} at-risk batches.` : 'Apply AI Markdowns · use recommended discounts on all at-risk batches.'}</span></span><span className="shrink-0 rounded-lg bg-forest px-2.5 py-2 text-[9px] font-semibold text-white transition group-hover:bg-forest-dark">{markdownsApplying ? 'Applying…' : discountedCount === atRiskBatches.length && atRiskBatches.length ? 'Applied' : 'Apply AI Markdowns'}</span></button>
           </div>
           <ManagerBrief counts={managerCounts} onReview={reviewInventory} onReceive={() => setAddStockOpen(true)} onSale={() => setRecordSaleOpen(true)} />
           <section id="forecast" className="panel flex min-w-0 flex-col p-4 sm:p-5">

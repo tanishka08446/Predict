@@ -303,6 +303,26 @@ async function routeLocalApi(input, init = {}) {
     store.batches.push(batch); record(store, 'STOCK_ADDED', product, batch, batch.quantity, `${batch.quantity} units received; printed expiry ${batch.printed_expiry}.`); saveStore(store)
     return jsonResponse(dashboard(store).batches.find((item) => item.id === batch.id), 201)
   }
+  if (path === '/api/apply-markdown' && method === 'POST') {
+    const body = await parseBody(request)
+    const requested = Array.isArray(body.batch_ids) ? new Set(body.batch_ids.map(Number)) : null
+    const current = dashboard(store)
+    const eligible = current.batches.filter((item) => !item.disposed && ['AT_RISK', 'CRITICAL'].includes(item.status) && (!requested || requested.has(Number(item.id))))
+    const updated_batches = []
+    for (const item of eligible) {
+      const batch = store.batches.find((row) => row.id === Number(item.id))
+      const product = store.products.find((row) => row.id === Number(item.product_id))
+      if (!batch || !product) continue
+      const discount_percent = Number(item.waste_risk?.recommended_discount_percent) || 20
+      if (Number(batch.markdown_percent) !== discount_percent) {
+        batch.markdown_percent = discount_percent
+        record(store, 'MARKDOWN_APPLIED', product, batch, -batch.quantity, `${discount_percent}% dynamic markdown applied.`, Number(item.waste_risk?.estimated_waste_units || 0) * product.base_price * discount_percent / 100)
+      }
+      updated_batches.push({ batch_id: batch.id, discount_percent, status: item.status })
+    }
+    saveStore(store)
+    return jsonResponse({ updated_batches, count: updated_batches.length, dashboard: dashboard(store) })
+  }
   const markdownMatch = path.match(/^\/api\/batches\/(\d+)\/markdown$/)
   if (markdownMatch && method === 'POST') {
     const batch = store.batches.find((item) => item.id === Number(markdownMatch[1]))

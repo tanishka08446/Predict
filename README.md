@@ -115,6 +115,10 @@ Customers see the storefront, department and deal filters, cart, and order actio
 
 GitHub Pages stores demo accounts and inventory in the current browser. Browser roles provide a demonstration only and cannot secure shared data. A shared store requires the Django API and a persistent database. Checkout records inventory sales and does not process payments or verify prescriptions. Integrate payment, fulfillment, and applicable pharmacy compliance controls before accepting real orders.
 
+## Email delivery
+
+Real email is sent by the Django backend using Gmail SMTP. Copy the Gmail settings from `.env.example` into the backend environment and set `EMAIL_HOST_USER` to the sender account and `EMAIL_HOST_PASSWORD` to a Google App Password. Do not commit the app password. Customer pickup reservations email the customer’s account address automatically. Staff can choose **Send email alert** in Alert Center to send a serious inventory and reorder summary to active staff email addresses for that store. WhatsApp and supplier messages remain previews because the app has no phone or supplier contact integration. GitHub Pages browser demo mode cannot send email; it needs a connected Django backend.
+
 
 ## Store onboarding and product photos
 

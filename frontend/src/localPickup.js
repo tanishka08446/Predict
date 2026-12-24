@@ -31,7 +31,7 @@ export async function localPickup({ path, method, request, store, session, saveS
   try { body = await request.json() } catch { return error('Invalid order.') }
   if (!/^[0-9a-f-]{36}$/i.test(body.request_key || '') || !Array.isArray(body.items) || !body.items.length || body.items.length > 100) return error('Invalid order.')
   const previous = store.orders.find((o) => o.request_key === body.request_key)
-  if (previous) return previous.customer_id === session.id ? json(publicOrder(previous)) : error('Invalid request key.', 409)
+  if (previous) return previous.customer_id === session.id ? json({ ...publicOrder(previous), email_delivery: { sent: false, reason: 'already_reserved' } }) : error('Invalid request key.', 409)
   const seen = new Set(), plans = []
   for (const row of body.items) {
     const product = store.products.find((p) => p.id === Number(row.product_id))
@@ -63,5 +63,5 @@ export async function localPickup({ path, method, request, store, session, saveS
     customer_id: session.id, status: 'HELD', created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 7200000).toISOString(),
     items, total: rounded(total), savings: rounded(savings) }
   store.orders.push(order); saveStore(store)
-  return json(publicOrder(order), 201)
+  return json({ ...publicOrder(order), email_delivery: { sent: false, reason: 'browser_demo' } }, 201)
 }

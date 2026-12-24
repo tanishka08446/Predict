@@ -195,6 +195,7 @@ export default function CustomerPortal({ user, onLogout, onUserChanged }) {
       <p className="mt-2 text-sm text-muted">Show this code at the store before {dateTime(confirmation.expires_at)}.</p>
       <p className="my-4 rounded-xl bg-subtle p-4 text-center text-2xl font-bold tracking-widest">{confirmation.code}</p>
       <p className="text-sm">Total {money(confirmation.total)} · Saved {money(confirmation.savings)}</p>
+      <p className="mt-4 rounded-xl bg-emerald-500/10 p-3 text-xs leading-relaxed text-emerald-800 dark:text-emerald-300">{confirmation.email_delivery?.sent ? 'A pickup confirmation is on its way to your inbox 😊' : confirmation.email_delivery?.reason === 'browser_demo' ? 'Browser demo: this reservation is saved here, but email needs the connected Django backend 📩' : confirmation.email_delivery?.reason === 'gmail_not_configured' ? 'Your pickup is reserved. The store still needs to configure Gmail to email your confirmation 📩' : confirmation.email_delivery?.reason === 'smtp_error' ? 'Your pickup is reserved, but the confirmation email could not be sent. Please keep this pickup code 💚' : 'Your pickup is reserved. Keep this code handy for the store team 💚'}</p>
       <button onClick={openOrders} className="mt-4 rounded-xl bg-forest px-4 py-2 text-sm font-semibold text-white">View my orders</button>
     </Drawer>}
     {drawer === 'orders' && <Drawer title="My Orders / Pickup History" onClose={close}>

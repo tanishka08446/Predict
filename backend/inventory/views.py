@@ -21,6 +21,7 @@ from .ai_engine import MODEL_NAMES, calculate_waste_risk, predict_effective_expi
 from .image_catalog import resolve_image
 from .authentication import issue_access_token
 from .permissions import HasAccount
+from .email_notifications import send_staff_inventory_alert
 
 def _sales(product_id):
     return list(SalesLog.objects.filter(product_id=product_id).order_by("date"))
@@ -496,6 +497,7 @@ def history_export(request):
 
 @api_view(["POST"])
 def trigger_alerts(request):
+    if request.user.role != "staff": return Response({"detail": "Staff access required."}, status=403)
     batches=list(Batch.objects.filter(product__store=request.user.store, disposed=False).select_related("product").order_by("predicted_expiry")); tags=[]; alerts=[]; stock={p.id:0 for p in Product.objects.filter(store=request.user.store)}
     for b in batches:
         p=b.product; stock[p.id]=stock.get(p.id,0)+b.quantity; risk=_risk(b)
@@ -506,15 +508,19 @@ def trigger_alerts(request):
         alerts.append({"batch_id":b.id,"product_name":p.name,"sku":p.sku,"quantity":b.quantity,"status":level,"predicted_expiry":expiry,"days_remaining":days,"discount_percent":discount,"estimated_waste_units":risk["estimated_waste_units"]})
     lines=[f"{x['status']}: {x['product_name']} (SKU {x['sku']}), batch #{x['batch_id']} — {x['quantity']} units, AI expiry {x['predicted_expiry']} ({x['days_remaining']} days), suggested {x['discount_percent']}% discount." for x in alerts]
     message="Freshstock near-expiry alert\n"+("\n".join(lines) if lines else "No at-risk or critical batches found.")
-    notifications=[{"id":"manager-near-expiry","recipient_role":"store_manager","recipient_label":"Store manager","channels":["whatsapp","email"],"kind":"near_expiry","subject":f"{len(alerts)} batches need near-expiry attention","whatsapp":{"to":"SIMULATED_STORE_MANAGER","type":"text","text":message},"email":{"to":"SIMULATED_STORE_MANAGER","subject":f"Freshstock: {len(alerts)} batches need attention","body":message},"simulated":True}]
+    staff_recipients=list(request.user.store.users.filter(is_active=True,role="staff").values_list("email",flat=True).distinct())
+    notifications=[{"id":"manager-near-expiry","recipient_role":"store_manager","recipient_label":"Store staff","channels":["WhatsApp preview","Email"],"kind":"near_expiry","subject":f"{len(alerts)} batches need near-expiry attention","whatsapp":{"to":"SIMULATED_STORE_MANAGER","type":"text","text":message},"email":{"to":staff_recipients,"subject":f"Freshstock inventory action required — {request.user.store.name}","body":message},"simulated":True}]
     reorders=[]
     for p in Product.objects.filter(store=request.user.store).order_by("name"):
         h=_sales(p.id); avg=sum(x.units_sold for x in h)/max(1,len(h)); threshold=max(1,round(avg*14)); onhand=stock.get(p.id,0)
         if onhand<=threshold:
             qty=max(threshold*2-onhand,threshold); reorders.append({"product_id":p.id,"product_name":p.name,"sku":p.sku,"category":p.category,"on_hand_units":onhand,"avg_daily_sales":round(avg,1),"reorder_threshold":threshold,"recommended_reorder_units":qty})
             text=f"Reorder request: {p.name} (SKU {p.sku}) has {onhand} units on hand; 14-day reorder threshold is {threshold}. Suggested reorder: {qty} units."
-            notifications.append({"id":f"supplier-reorder-{p.id}","recipient_role":"supplier","recipient_label":f"{p.category} supplier (simulated)","channels":["whatsapp","email"],"kind":"low_stock_reorder","subject":f"Reorder request: {p.name} · {p.sku}","whatsapp":{"to":f"SIMULATED_SUPPLIER_{p.sku}","type":"text","text":text},"email":{"to":f"SIMULATED_SUPPLIER_{p.sku}","subject":f"Freshstock reorder request — {p.sku}","body":text},"simulated":True})
-    return Response({"triggered_at":timezone.localtime().isoformat(timespec="seconds"),"simulated":True,"summary":{"at_risk_batches":len(alerts),"discount_tags":len(tags),"supplier_reorders":len(reorders),"notifications":len(notifications)},"discount_tags":tags,"near_expiry_batches":alerts,"reorder_alerts":reorders,"notifications":notifications})
+            notifications.append({"id":f"supplier-reorder-{p.id}","recipient_role":"supplier","recipient_label":f"{p.category} reorder · included in staff email","channels":["WhatsApp preview","Email summary"],"kind":"low_stock_reorder","subject":f"Reorder request: {p.name} · {p.sku}","whatsapp":{"to":f"SIMULATED_SUPPLIER_{p.sku}","type":"text","text":text},"email":{"to":staff_recipients,"subject":f"Freshstock reorder review — {p.sku}","body":text},"simulated":True})
+    email_delivery={"sent":False,"recipient_count":0,"reason":"not_requested"}
+    if request.data.get("send_email") is True:
+        email_delivery=send_staff_inventory_alert(request.user.store,staff_recipients,alerts,reorders)
+    return Response({"triggered_at":timezone.localtime().isoformat(timespec="seconds"),"simulated":True,"email_delivery":email_delivery,"summary":{"at_risk_batches":len(alerts),"discount_tags":len(tags),"supplier_reorders":len(reorders),"notifications":len(notifications)},"discount_tags":tags,"near_expiry_batches":alerts,"reorder_alerts":reorders,"notifications":notifications})
 
 def _parse_expiry_date_text(value):
     value = value.strip()

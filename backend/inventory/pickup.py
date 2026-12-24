@@ -83,7 +83,7 @@ def pickup_orders(request):
         if existing:
             if existing.customer_id != request.user.id or existing.store_id != request.user.store_id:
                 return Response({"detail": "Invalid request key."}, status=409)
-            return Response(serialize(existing))
+            return Response({**serialize(existing), "email_delivery": {"sent": False, "reason": "already_reserved"}})
         products = list(Product.objects.select_for_update().filter(store=request.user.store, id__in=quantities).order_by("id"))
         if len(products) != len(quantities):
             return Response({"detail": "A product is unavailable in this store."}, status=409)
@@ -119,7 +119,9 @@ def pickup_orders(request):
         code = secrets.token_hex(5).upper()
         order = PickupOrder.objects.create(store=request.user.store, customer=request.user, code=code, request_key=key,
             expires_at=timezone.now()+timedelta(hours=2), items=items, total=money(total), savings=money(savings))
-    return Response(serialize(order), status=201)
+    from .email_notifications import send_pickup_confirmation
+    email_delivery = send_pickup_confirmation(order)
+    return Response({**serialize(order), "email_delivery": email_delivery}, status=201)
 
 
 @api_view(["POST"])

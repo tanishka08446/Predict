@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 from io import BytesIO, StringIO
 
 from django.db import transaction
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.http import HttpResponse
@@ -21,7 +22,7 @@ from .ai_engine import MODEL_NAMES, calculate_waste_risk, predict_effective_expi
 from .image_catalog import resolve_image
 from .authentication import issue_access_token
 from .permissions import HasAccount
-from .email_notifications import send_staff_inventory_alert
+from .email_notifications import send_staff_inventory_alert, send_expiry_due_alerts
 
 def _sales(product_id):
     return list(SalesLog.objects.filter(product_id=product_id).order_by("date"))
@@ -598,6 +599,17 @@ def trigger_alerts(request):
     if request.data.get("send_email") is True:
         email_delivery=send_staff_inventory_alert(request.user.store,staff_recipients,alerts,reorders)
     return Response({"triggered_at":timezone.localtime().isoformat(timespec="seconds"),"simulated":True,"email_delivery":email_delivery,"summary":{"at_risk_batches":len(alerts),"discount_tags":len(tags),"supplier_reorders":len(reorders),"notifications":len(notifications)},"discount_tags":tags,"near_expiry_batches":alerts,"reorder_alerts":reorders,"notifications":notifications})
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def scheduled_expiry_alerts(request):
+    """Private scheduler endpoint; sends one email per store when batches expire today."""
+    expected = getattr(settings, "EXPIRY_ALERT_CRON_TOKEN", "")
+    supplied = request.headers.get("X-Expiry-Alert-Token", "")
+    if not expected or not supplied or not secrets.compare_digest(expected, supplied):
+        return Response({"detail": "Invalid scheduler credentials."}, status=status.HTTP_403_FORBIDDEN)
+    return Response(send_expiry_due_alerts())
 
 def _parse_expiry_date_text(value):
     value = value.strip()

@@ -18,6 +18,7 @@ urlpatterns = [
     path("sales", views.sales), path("scan-label", views.scan_label), path("import-inventory-csv", views.import_inventory_csv),
     path("apply-markdown", views.apply_markdown),
     path("trigger-alerts", views.trigger_alerts), path("history", views.history), path("history/export", views.history_export),
+    path("internal/expiry-alerts", views.scheduled_expiry_alerts),
     path("store/clear", views.clear_store), path("store/demo", views.demo_store),
 ]
 urlpatterns += [path(route + "/", view, name=f"slash-{index}") for index, (route, view) in enumerate(

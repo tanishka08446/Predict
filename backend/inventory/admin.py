@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import ActivityLog, Batch, PickupOrder, Product, SalesLog, StaffUser, Store
+from .models import ActivityLog, Batch, ExpiryAlertDelivery, PickupOrder, Product, SalesLog, StaffUser, Store
 
 admin.site.site_header = "Freshstock AI · Django Admin"
 admin.site.site_title = "Freshstock Administration"
@@ -57,4 +57,12 @@ class PickupOrderAdmin(admin.ModelAdmin):
     search_fields = ("code", "customer__email", "customer__full_name", "store__name")
     list_filter = ("status", "store", "created_at")
     readonly_fields = tuple(field.name for field in PickupOrder._meta.fields)
+    def has_add_permission(self, request): return False
+
+@admin.register(ExpiryAlertDelivery)
+class ExpiryAlertDeliveryAdmin(admin.ModelAdmin):
+    list_display = ("store", "batch", "expiry_date", "sent_at")
+    list_filter = ("store", "expiry_date")
+    search_fields = ("store__name", "batch__product__name", "batch__product__sku")
+    readonly_fields = tuple(field.name for field in ExpiryAlertDelivery._meta.fields)
     def has_add_permission(self, request): return False

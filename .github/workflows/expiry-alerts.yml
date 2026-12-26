@@ -1,0 +1,33 @@
+name: Send Freshstock expiry alerts
+
+on:
+  schedule:
+    # Check regularly so stock expiring today is reported promptly.
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: freshstock-expiry-alerts
+  cancel-in-progress: false
+
+jobs:
+  check-expiry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for batches expiring today and email store staff
+        env:
+          API_URL: ${{ vars.FRESHSTOCK_API_URL || 'https://freshstock-predict-api.onrender.com' }}
+          ALERT_TOKEN: ${{ secrets.EXPIRY_ALERT_CRON_TOKEN }}
+        run: |
+          if [ -z "$ALERT_TOKEN" ]; then
+            echo "Missing repository secret EXPIRY_ALERT_CRON_TOKEN."
+            exit 1
+          fi
+          curl --fail --silent --show-error --max-time 90 \
+            -X POST "${API_URL%/}/api/internal/expiry-alerts" \
+            -H "X-Expiry-Alert-Token: ${ALERT_TOKEN}" \
+            -H "Accept: application/json"
+          echo

@@ -15,6 +15,10 @@ services:
         sync: false
       - key: CORS_ORIGINS
         value: https://tanishka08446.github.io
+      - key: TIME_ZONE
+        value: Asia/Kolkata
+      - key: EXPIRY_ALERT_CRON_TOKEN
+        sync: false
       - key: BREVO_API_KEY
         sync: false
       - key: BREVO_SENDER_EMAIL

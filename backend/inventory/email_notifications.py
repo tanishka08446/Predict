@@ -91,3 +91,63 @@ def send_staff_inventory_alert(store, staff_recipients, near_expiry, reorder_ale
         f"Freshstock inventory action required — {store.name}",
         "\n".join(lines), staff_recipients,
     )
+
+
+def send_expiry_due_alerts():
+    """Email each store's staff when positive stock reaches its AI expiry date.
+
+    The scheduler may call this repeatedly. ExpiryAlertDelivery makes each
+    batch/date notification idempotent, and only successful deliveries are
+    recorded so temporary provider errors can retry on the next run.
+    """
+    from .models import Batch, ExpiryAlertDelivery, Store
+
+    today = timezone.localdate()
+    due = list(
+        Batch.objects.filter(
+            disposed=False,
+            quantity__gt=0,
+            predicted_expiry=today,
+            product__store__isnull=False,
+        ).select_related("product", "product__store").order_by("product__store_id", "product__name", "id")
+    )
+    by_store = {}
+    for batch in due:
+        by_store.setdefault(batch.product.store, []).append(batch)
+
+    result = {"checked_date": today.isoformat(), "stores_checked": len(by_store), "batches_due": len(due),
+              "emails_sent": 0, "batches_notified": 0, "failures": []}
+    for store, batches in by_store.items():
+        already_sent = set(ExpiryAlertDelivery.objects.filter(
+            store=store, batch__in=batches, expiry_date=today
+        ).values_list("batch_id", flat=True))
+        pending = [batch for batch in batches if batch.id not in already_sent]
+        if not pending:
+            continue
+        recipients = list(store.users.filter(is_active=True, role="staff").values_list("email", flat=True).distinct())
+        lines = [
+            f"{batch.product.name} (SKU {batch.product.sku}), batch #{batch.id}: "
+            f"{batch.quantity} units reached AI effective expiry today ({today.isoformat()}). "
+            "Please remove from sale and review disposal."
+            for batch in pending
+        ]
+        delivery = deliver_email(
+            f"Freshstock: stock expired today — {store.name}",
+            "\n".join([
+                f"STORE: {store.name}",
+                f"CHECKED: {today.isoformat()}",
+                "", "EXPIRED STOCK REQUIRES ACTION", *lines,
+                "", "Remove expired products from sale and record disposal in Freshstock AI.",
+            ]),
+            recipients,
+        )
+        if delivery["sent"]:
+            ExpiryAlertDelivery.objects.bulk_create([
+                ExpiryAlertDelivery(store=store, batch=batch, expiry_date=today, recipient_emails=recipients)
+                for batch in pending
+            ], ignore_conflicts=True)
+            result["emails_sent"] += 1
+            result["batches_notified"] += len(pending)
+        else:
+            result["failures"].append({"store_id": store.id, "store": store.name, "reason": delivery["reason"]})
+    return result

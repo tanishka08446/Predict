@@ -91,6 +91,7 @@ Open the HTTPS URL on a phone and use the browser’s **Add to Home Screen** opt
 - `GET /api/history`, `GET /api/history/export` — staff audit timeline and CSV reconciliation export
 - `POST /api/store/demo`, `POST /api/store/clear` — explicit sample data and confirmed store cleanup actions
 - `POST /api/trigger-alerts` — generate local printable tags and simulated notifications
+- `POST /api/internal/expiry-alerts` — private scheduled check; requires the `X-Expiry-Alert-Token` header
 - `POST /api/scan-label` — scan an uploaded product label
 
 Inventory data is shared by signed-in store teammates; `/api/health` remains public for deployment health checks. Django Admin is available at `/admin/` after creating an administrator with `python manage.py createsuperuser`.
@@ -129,7 +130,7 @@ GitHub Pages stores demo accounts and inventory in the current browser. Browser 
 
 ## Email delivery
 
-Real email is sent by the Django backend using Gmail SMTP. Copy the Gmail settings from `.env.example` into the backend environment and set `EMAIL_HOST_USER` to the sender account and `EMAIL_HOST_PASSWORD` to a Google App Password. Do not commit the app password. Customer pickup reservations email the customer’s account address automatically. Staff can choose **Send email alert** in Alert Center to send a serious inventory and reorder summary to active staff email addresses for that store. WhatsApp and supplier messages remain previews because the app has no phone or supplier contact integration. GitHub Pages browser demo mode cannot send email; it needs a connected Django backend.
+Real email is sent by the Django backend through Brevo or Gmail SMTP. Customer pickup reservations email the customer’s account address automatically. Staff can choose **Send email alert** in Alert Center to send a serious inventory and reorder summary to active staff email addresses for that store. The `Send Freshstock expiry alerts` GitHub Actions workflow checks every 15 minutes and emails all active staff accounts in a store when a positive-quantity batch reaches its AI expiry date. Each batch/date is recorded after a successful send, so retries do not repeat the same alert. Set the same long random `EXPIRY_ALERT_CRON_TOKEN` in the Render service environment and GitHub repository Actions secret. Set `FRESHSTOCK_API_URL` as a repository Actions variable only if the API host differs from the default. Keep these values private. GitHub Pages browser demo mode cannot send email; it needs a connected Django backend. WhatsApp and direct supplier messages remain previews because the app has no phone or supplier contact integration.
 
 
 ## Store onboarding and product photos

@@ -94,3 +94,15 @@ class PickupOrder(models.Model):
     items = models.JSONField(default=list)
     total = models.FloatField(default=0)
     savings = models.FloatField(default=0)
+
+class ExpiryAlertDelivery(models.Model):
+    """Idempotency record for an automatic expiry email sent to a store team."""
+    store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name="expiry_alert_deliveries")
+    batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name="expiry_alert_deliveries")
+    expiry_date = models.DateField(db_index=True)
+    sent_at = models.DateTimeField(auto_now_add=True)
+    recipient_emails = models.JSONField(default=list)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["batch", "expiry_date"], name="unique_expiry_alert_per_batch_date")]
+        ordering = ["-sent_at"]

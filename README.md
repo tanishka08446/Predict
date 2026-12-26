@@ -2,6 +2,17 @@
 
 Freshstock is a deployable, mobile-friendly inventory and expiry workspace. Django REST Framework serves the inventory and prediction APIs, Django ORM stores data in SQLite (or PostgreSQL/MySQL), and the React/Vite frontend can be installed from a phone browser as a home-screen app.
 
+## Deploy Django and Gmail on Render
+
+The included `render.yaml` Blueprint prepares a Docker-based Django service and PostgreSQL database. **This configuration uses paid Render plans.** Review the cost in Render before creating resources. Render free web services block Gmail SMTP ports, and free Postgres expires after 30 days. See [Render's limitations](https://render.com/docs/free).
+
+1. In the [Render dashboard](https://dashboard.render.com/), choose **New → Blueprint** and select `tanishka08446/Predict` on `main`.
+2. Enter your Gmail address as `EMAIL_HOST_USER` and your Google App Password as `EMAIL_HOST_PASSWORD` when prompted. Keep the password in Render, never in GitHub. Review the paid resources before deploying.
+3. After deployment, copy the HTTPS URL of the Django service. In GitHub, open **Settings → Secrets and variables → Actions → Variables** and set `VITE_API_URL` to that URL, without `/api`.
+4. Run the **Deploy Freshstock to GitHub Pages** workflow again. Open the site and check that it reports a connected API. Use **Alert Center → Send email alert** to check delivery.
+
+This repository cannot create hosting resources or enter Gmail credentials for you. The Blueprint does not deploy until you create it in Render. Existing browser-local data does not automatically migrate to the hosted database.
+
 ## Live Demo
 
 **[Open Freshstock AI on GitHub Pages](https://tanishka08446.github.io/Predict/)**

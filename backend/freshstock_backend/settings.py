@@ -11,6 +11,8 @@ load_dotenv(BASE_DIR / ".env", override=False)
 SECRET_KEY = os.getenv("AUTH_SECRET", "local-development-only-change-me")
 DEBUG = os.getenv("APP_ENV", "development") != "production"
 ALLOWED_HOSTS = [host.strip() for host in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,testserver").split(",") if host.strip()]
+if os.getenv("RENDER_EXTERNAL_HOSTNAME"):
+    ALLOWED_HOSTS.append(os.environ["RENDER_EXTERNAL_HOSTNAME"])
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
     "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles",

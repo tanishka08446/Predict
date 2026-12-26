@@ -2,10 +2,6 @@
 from datetime import date, datetime, timedelta
 from math import ceil, exp
 
-import pandas as pd
-from sklearn.ensemble import GradientBoostingRegressor
-from sklearn.metrics import mean_absolute_error
-
 MODEL_NAMES = ["Demand Forecaster: GradientBoosting", "Thermal Spoilage Model", "Vision Label Extractor"]
 
 def _date(value):
@@ -26,25 +22,61 @@ def predict_effective_expiry(printed_expiry, received_date, optimal_temp, curren
 def _daily_history(sales_history, product_id):
     rows = []
     if sales_history is None: sales_history = []
-    if isinstance(sales_history, pd.DataFrame): sales_history = sales_history.to_dict("records")
-    elif isinstance(sales_history, dict): sales_history = pd.DataFrame(sales_history).to_dict("records")
+    # Avoid importing pandas/scikit-learn during Django startup or on an empty
+    # store. Render's free instance has a tight memory limit, and the API health
+    # check should stay lightweight even when the optional forecasting model is
+    # available.
+    if hasattr(sales_history, "to_dict"):
+        sales_history = sales_history.to_dict("records")
+    if isinstance(sales_history, dict):
+        sales_history = [dict(zip(sales_history, values)) for values in zip(*sales_history.values())]
     for row in sales_history:
-        if getattr(row, "product_id", product_id) != product_id: continue
-        rows.append({"date": getattr(row, "date", row.get("date") if isinstance(row, dict) else None),
-                     "units_sold": getattr(row, "units_sold", row.get("units_sold", 0) if isinstance(row, dict) else 0),
-                     "price": getattr(row, "price", row.get("price") if isinstance(row, dict) else None)})
-    if not rows: return pd.DataFrame(columns=["date", "units_sold", "price"])
-    df = pd.DataFrame(rows); df["date"] = pd.to_datetime(df.date, errors="coerce"); df["units_sold"] = pd.to_numeric(df.units_sold, errors="coerce").fillna(0).clip(lower=0)
-    df = df.dropna(subset=["date"]).groupby("date", as_index=False).agg({"units_sold":"sum", "price":"mean"})
-    idx = pd.date_range(df.date.min(), df.date.max(), freq="D")
-    return df.set_index("date").reindex(idx, fill_value=0).rename_axis("date").reset_index()
+        if isinstance(row, dict):
+            row_product_id = row.get("product_id", product_id)
+            raw_date, raw_units, raw_price = row.get("date"), row.get("units_sold", 0), row.get("price")
+        else:
+            row_product_id = getattr(row, "product_id", product_id)
+            raw_date, raw_units, raw_price = getattr(row, "date", None), getattr(row, "units_sold", 0), getattr(row, "price", None)
+        if row_product_id != product_id or raw_date is None:
+            continue
+        try:
+            day = _date(raw_date)
+            units = max(0.0, float(raw_units or 0))
+            price = float(raw_price) if raw_price is not None else None
+        except (TypeError, ValueError):
+            continue
+        rows.append((day, units, price))
+    if not rows:
+        return []
+    totals = {}
+    for day, units, price in rows:
+        totals.setdefault(day, {"units_sold": 0.0, "prices": []})
+        totals[day]["units_sold"] += units
+        if price is not None:
+            totals[day]["prices"].append(price)
+    result = []
+    day = min(totals)
+    last_day = max(totals)
+    while day <= last_day:
+        item = totals.get(day, {"units_sold": 0.0, "prices": []})
+        prices = item["prices"]
+        result.append({"date": day, "units_sold": item["units_sold"], "price": sum(prices) / len(prices) if prices else None})
+        day += timedelta(days=1)
+    return result
 
 def _forecast(history, future_dates, markdown_percent=0, baseline_daily_demand=0):
     if not future_dates: return [], 0.45
-    if history.empty:
+    if not history:
         prior = max(0.0, float(baseline_daily_demand or 0))
         return [prior] * len(future_dates), 0.35 if prior else 0.25
-    hist = history.copy(); hist["weekday"] = hist.date.dt.dayofweek; hist["trend"] = range(len(hist))
+    # Load the heavier ML stack only when there is real sales history to model.
+    import pandas as pd
+    from sklearn.ensemble import GradientBoostingRegressor
+    from sklearn.metrics import mean_absolute_error
+
+    hist = pd.DataFrame(history)
+    hist["date"] = pd.to_datetime(hist.date)
+    hist["weekday"] = hist.date.dt.dayofweek; hist["trend"] = range(len(hist))
     hist["ma7"] = hist.units_sold.rolling(7, min_periods=1).mean(); hist["discount"] = 0.0
     # Historical SalesLog has no price column today. This price-elasticity proxy
     # applies a conservative lift for the markdown being recommended.
@@ -54,7 +86,8 @@ def _forecast(history, future_dates, markdown_percent=0, baseline_daily_demand=0
         "ma7":[float(hist.units_sold.tail(7).mean())]*len(future_dates), "discount":[markdown_percent]*len(future_dates),
         "price_index":[max(.5,1-markdown_percent/100)]*len(future_dates)})
     if len(hist) >= 7 and hist.units_sold.nunique() > 1:
-        model = GradientBoostingRegressor(n_estimators=80, max_depth=2, learning_rate=.04, loss="huber", random_state=17)
+        # A compact estimator keeps requests affordable on small free instances.
+        model = GradientBoostingRegressor(n_estimators=24, max_depth=1, learning_rate=.06, loss="huber", random_state=17)
         model.fit(x, hist.units_sold.astype(float)); predicted = model.predict(future)
         confidence = max(.45, min(.96, 1 - float(mean_absolute_error(hist.units_sold, model.predict(x))) / (float(hist.units_sold.mean())+1)))
     else:
@@ -66,7 +99,7 @@ def _forecast(history, future_dates, markdown_percent=0, baseline_daily_demand=0
 def calculate_waste_risk(product_id, batch_qty, effective_expiry, sales_history, *, as_of=None, optimal_temp=None, current_temp=None, printed_expiry=None, markdown_percent=0, baseline_daily_demand=0, prior_stock=0):
     today = _date(as_of or date.today()); expiry = _date(effective_expiry); days=max(0,(expiry-today).days); qty=max(0,int(batch_qty))
     history=_daily_history(sales_history, product_id)
-    has_data=not history.empty or float(baseline_daily_demand or 0)>0
+    has_data=bool(history) or float(baseline_daily_demand or 0)>0
     # The printed/predicted expiry is a sell-by date, so today and the expiry
     # day both have a selling window. Already expired stock has none.
     future=[today+timedelta(days=i) for i in range(days+1 if expiry >= today else 0)]

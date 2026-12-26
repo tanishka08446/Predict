@@ -5,6 +5,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
-RUN mkdir -p /data
+RUN mkdir -p /data && chmod +x /app/start.sh
 EXPOSE 8000
-CMD ["sh", "-c", "python manage.py migrate --fake-initial && gunicorn freshstock_backend.wsgi:application --bind 0.0.0.0:8000 --workers 3"]
+CMD ["/app/start.sh"]

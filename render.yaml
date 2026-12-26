@@ -2,8 +2,7 @@ services:
   - type: web
     name: freshstock-predict-api
     runtime: docker
-    # Paid compute is required for Gmail SMTP on Render.
-    plan: 0.5c-512mb
+    plan: free
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
     dockerCommand: sh -c 'python manage.py migrate && gunicorn freshstock_backend.wsgi:application --bind 0.0.0.0:$PORT --workers 1'
@@ -16,17 +15,10 @@ services:
       - key: AUTH_INVITE_CODE
         generateValue: true
       - key: DATABASE_URL
-        fromDatabase:
-          name: freshstock-predict-db
-          property: connectionString
+        sync: false
       - key: CORS_ORIGINS
         value: https://tanishka08446.github.io
-      - key: EMAIL_HOST_USER
+      - key: BREVO_API_KEY
         sync: false
-      - key: EMAIL_HOST_PASSWORD
+      - key: BREVO_SENDER_EMAIL
         sync: false
-
-databases:
-  - name: freshstock-predict-db
-    plan: 0.1c-256mb
-    ipAllowList: []

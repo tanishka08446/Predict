@@ -1,6 +1,8 @@
 """Optional Gmail SMTP delivery for customer and staff email notifications."""
 import logging
 
+import httpx
+
 from django.conf import settings
 from django.core.mail import send_mail
 from django.utils import timezone
@@ -12,6 +14,25 @@ def deliver_email(subject, body, recipients):
     recipients = sorted({str(address).strip() for address in recipients if address and "@" in str(address)})
     if not recipients:
         return {"sent": False, "recipient_count": 0, "reason": "no_recipient"}
+    if settings.BREVO_API_KEY:
+        if not settings.BREVO_SENDER_EMAIL:
+            return {"sent": False, "recipient_count": 0, "reason": "email_not_configured"}
+        sent = 0
+        try:
+            for address in recipients:
+                response = httpx.post(
+                    "https://api.brevo.com/v3/smtp/email",
+                    headers={"api-key": settings.BREVO_API_KEY},
+                    json={"sender": {"name": "Freshstock AI", "email": settings.BREVO_SENDER_EMAIL},
+                          "to": [{"email": address}], "subject": subject, "textContent": body},
+                    timeout=settings.EMAIL_TIMEOUT,
+                )
+                response.raise_for_status()
+                sent += 1
+        except httpx.HTTPError:
+            logger.exception("Freshstock transactional email request failed")
+            return {"sent": False, "recipient_count": sent, "reason": "email_api_error"}
+        return {"sent": True, "recipient_count": sent, "reason": "sent"}
     if not settings.EMAIL_HOST_USER or not settings.EMAIL_HOST_PASSWORD:
         return {"sent": False, "recipient_count": 0, "reason": "gmail_not_configured"}
     try:

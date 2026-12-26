@@ -66,6 +66,11 @@ elif db_engine in ("mysql", "mariadb"):
 else:
     DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": os.getenv("DB_NAME", str(BASE_DIR / "inventory.db"))}}
 
+# Managed Postgres instances can recycle idle connections. Validate a reused
+# connection before each request instead of letting a stale socket crash it.
+for database in DATABASES.values():
+    database.setdefault("CONN_HEALTH_CHECKS", True)
+
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173,https://tanishka08446.github.io").split(",") if origin.strip()]
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = list(default_headers)

@@ -34,9 +34,9 @@ jobs:
         working-directory: frontend
         env:
           GITHUB_ACTIONS: 'true'
-          # Set this repository variable to the public Django API URL to enable
-          # shared, cross-device inventory. Leave it blank for browser-local demo mode.
-          VITE_API_URL: ${{ vars.VITE_API_URL }}
+          # Use the live Django API by default. A repository variable can still
+          # override this URL when the API host changes.
+          VITE_API_URL: ${{ vars.VITE_API_URL || 'https://freshstock-predict-api.onrender.com' }}
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
       - name: Upload Pages artifact

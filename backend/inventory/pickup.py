@@ -39,7 +39,7 @@ def expire_holds(store):
     from .views import _log
     with transaction.atomic():
         expired = list(PickupOrder.objects.select_for_update().filter(
-            store=store, status="HELD", expires_at__lte=timezone.now()))
+            store=store, status__in=("HELD", "RECEIVED", "PREPARING", "READY"), expires_at__lte=timezone.now()))
         for order in expired:
             for item in order.items:
                 for allocation in item["allocations"]:
@@ -58,12 +58,18 @@ def expire_holds(store):
 @api_view(["GET", "POST"])
 @permission_classes([HasAccount])
 def pickup_orders(request):
-    if request.user.role != "customer":
-        return Response({"detail": "Customer access required."}, status=403)
     expire_holds(request.user.store)
     if request.method == "GET":
-        orders = PickupOrder.objects.filter(store=request.user.store, customer=request.user).order_by("-created_at")[:100]
-        return Response({"orders": [serialize(order) for order in orders]})
+        orders = PickupOrder.objects.filter(store=request.user.store).select_related("customer").order_by("-created_at")
+        if request.user.role == "customer": orders = orders.filter(customer=request.user)
+        elif request.user.role != "staff": return Response({"detail": "Account access required."}, status=403)
+        orders = orders[:100]
+        data = [serialize(order) for order in orders]
+        if request.user.role == "staff":
+            for order, row in zip(orders, data): row.update({"customer_name": order.customer.full_name, "customer_email": order.customer.email})
+        return Response({"orders": data})
+    if request.user.role != "customer":
+        return Response({"detail": "Customer access required."}, status=403)
     try:
         key = UUID(str(request.data.get("request_key", "")))
         raw = request.data.get("items")
@@ -124,6 +130,38 @@ def pickup_orders(request):
     return Response({**serialize(order), "email_delivery": email_delivery}, status=201)
 
 
+@api_view(["PATCH"])
+@permission_classes([HasAccount])
+def update_pickup_order(request, code):
+    from .views import _log
+    expire_holds(request.user.store)
+    with transaction.atomic():
+        order = PickupOrder.objects.select_for_update().filter(store=request.user.store, code=code.upper()).first()
+        if not order: return Response({"detail": "Pickup order not found."}, status=404)
+        next_status = str(request.data.get("status", "")).upper()
+        if request.user.role == "customer":
+            if order.customer_id != request.user.id: return Response({"detail": "Pickup order not found."}, status=404)
+            if next_status != "CANCELLED" or order.status not in ("RECEIVED", "PREPARING"):
+                return Response({"detail": "This order can no longer be cancelled. Contact the store if you need help."}, status=409)
+            for item in order.items:
+                for allocation in item.get("allocations", []):
+                    batch = Batch.objects.select_for_update().filter(pk=allocation["batch_id"], product_id=item["product_id"], product__store=order.store, disposed=False).first()
+                    if batch:
+                        batch.quantity += allocation["quantity"]
+                        batch.save(update_fields=["quantity"])
+                product = Product.objects.filter(pk=item["product_id"], store=order.store).first()
+                if product: _log("PICKUP_CANCELLED", product, delta=item["quantity"], units=item["quantity"], details=f"Pickup {order.code} cancelled; stock released.", request=request)
+        elif request.user.role == "staff":
+            transitions = {"RECEIVED": "PREPARING", "PREPARING": "READY"}
+            if transitions.get(order.status) != next_status:
+                return Response({"detail": "Orders move from Received to Preparing to Ready for pickup. Use Mark collected at pickup."}, status=409)
+        else:
+            return Response({"detail": "Account access required."}, status=403)
+        order.status = next_status
+        order.save(update_fields=["status"])
+    return Response(serialize(order))
+
+
 @api_view(["POST"])
 @permission_classes([HasStoreSession])
 def collect_pickup(request, code):
@@ -132,7 +170,7 @@ def collect_pickup(request, code):
     with transaction.atomic():
         order = PickupOrder.objects.select_for_update().filter(store=request.user.store, code=code.upper()).first()
         if not order: return Response({"detail": "Pickup code not found."}, status=404)
-        if order.status != "HELD": return Response({"detail": "This hold is no longer active."}, status=409)
+        if order.status != "READY": return Response({"detail": "Move the order to Ready for pickup before marking it collected."}, status=409)
         for item in order.items:
             product = Product.objects.filter(store=request.user.store, pk=item["product_id"]).first()
             if not product: return Response({"detail": "A reserved product was removed. Review the order."}, status=409)

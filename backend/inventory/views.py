@@ -236,7 +236,8 @@ def catalog(request):
         printed_expiry__gte=today).order_by("predicted_expiry", "printed_expiry", "id")
         .values("id", "product_id", "quantity", "printed_expiry", "predicted_expiry", "markdown_percent"))
     ids = {b["product_id"] for b in batches}
-    return Response({"products": ProductSerializer(Product.objects.filter(store=request.user.store, id__in=ids).order_by("name"), many=True).data, "batches": batches})
+    return Response({"store": StoreSerializer(request.user.store).data,
+        "products": ProductSerializer(Product.objects.filter(store=request.user.store, id__in=ids).order_by("name"), many=True).data, "batches": batches})
 
 @api_view(["POST"])
 def simulate_temp(request):
@@ -331,6 +332,21 @@ def batches(request):
     except (KeyError, ValueError, TypeError) as exc: return Response({"detail": str(exc)}, status=422)
 
 @api_view(["POST"])
+def adjust_batch(request, batch_id):
+    try:
+        delta=int(request.data.get("delta")); reason=str(request.data.get("reason") or "").strip()
+        if not delta or len(reason)<3: raise ValueError("Enter a non-zero unit change and a reason of at least 3 characters.")
+    except (TypeError,ValueError) as exc: return Response({"detail":str(exc)},status=422)
+    with transaction.atomic():
+        batch=Batch.objects.select_for_update().filter(pk=batch_id,product__store=request.user.store,disposed=False).select_related("product").first()
+        if not batch: return Response({"detail":"Batch not found."},status=404)
+        if batch.quantity + delta < 0: return Response({"detail":"Adjustment cannot make stock negative."},status=422)
+        batch.quantity+=delta; _recalc(batch,batch.product); batch.save(update_fields=["quantity","predicted_expiry","status"])
+        _log("STOCK_ADJUSTED",batch.product,batch,delta=delta,units=abs(delta),impact=delta*batch.product.base_price,
+            details=reason,request=request)
+    return Response({"batch":BatchSerializer(batch).data,"dashboard":_dashboard(request.user.store)})
+
+@api_view(["POST"])
 def apply_markdown(request):
     ids = request.data.get("batch_ids")
     qs = Batch.objects.filter(product__store=request.user.store, disposed=False).select_related("product")
@@ -417,7 +433,8 @@ def import_inventory_csv(request):
             optimal=float(data.get("optimal_temp") or default_temp)
             temp=float(data.get("current_temp") or data.get("optimal_temp") or optimal)
             if min(prior,price) < 0: raise ValueError(f"Row {n}: Price and daily demand cannot be negative.")
-            parsed.append({"row":n,"sku":sku,"name":name,"category":category,"image":image,"expiry":expiry,
+            parsed.append({"row":n,"sku":sku,"name":name,"category":category,"image":image,"pack_size":data.get("pack_size") or data.get("unit_size") or data.get("size") or "",
+                "key_details":data.get("key_details") or data.get("ingredients") or data.get("product_details") or "","expiry":expiry,
                 "received":received,"quantity":qty,"prior":prior,"price":price,"optimal":optimal,"temp":temp,
                 "dispensing":{"otc":"OTC","rx":"Rx"}.get((data.get("dispensing_class") or "").lower(),"")})
 
@@ -433,7 +450,7 @@ def import_inventory_csv(request):
                 if p is None:
                     p=Product(store=store,sku=row["sku"],name=row["name"],category=row["category"],base_price=row["price"],
                         optimal_temp=row["optimal"],baseline_daily_demand=row["prior"],dispensing_class=row["dispensing"],
-                        image_url=row["image"] or resolve_image(row["name"],row["category"]))
+                        image_url=row["image"] or resolve_image(row["name"],row["category"]),pack_size=row["pack_size"],key_details=row["key_details"])
                     product_map[row["sku"]]=p; new_products.append(p)
                 else:
                     changed=[]
@@ -441,10 +458,12 @@ def import_inventory_csv(request):
                     if row["image"] and (p.image_url!=row["image"] or p.photo_data):
                         p.image_url=row["image"]; p.photo_data=""; changed.extend(("image_url","photo_data"))
                     elif not p.image_url and not p.photo_data: p.image_url=resolve_image(row["name"],row["category"]); changed.append("image_url")
+                    if row["pack_size"] and p.pack_size != row["pack_size"]: p.pack_size=row["pack_size"]; changed.append("pack_size")
+                    if row["key_details"] and p.key_details != row["key_details"]: p.key_details=row["key_details"]; changed.append("key_details")
                     if changed: p._import_update_fields=list(dict.fromkeys(changed))
             if new_products: Product.objects.bulk_create(new_products,batch_size=500)
             updates=[p for p in product_map.values() if getattr(p,"_import_update_fields",None)]
-            for field in ("baseline_daily_demand","image_url","photo_data"):
+            for field in ("baseline_daily_demand","image_url","photo_data","pack_size","key_details"):
                 field_rows=[p for p in updates if field in p._import_update_fields]
                 if field_rows: Product.objects.bulk_update(field_rows,[field],batch_size=500)
 

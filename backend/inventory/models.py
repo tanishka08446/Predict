@@ -8,6 +8,10 @@ class Store(models.Model):
     store_type = models.CharField(max_length=16, choices=TYPES, default="general")
     currency = models.CharField(max_length=3, choices=CURRENCIES, default="INR")
     logo_url = models.URLField(max_length=500, blank=True, default="")
+    address = models.CharField(max_length=255, blank=True, default="")
+    opening_hours = models.CharField(max_length=255, blank=True, default="")
+    pickup_instructions = models.TextField(blank=True, default="")
+    contact_phone = models.CharField(max_length=32, blank=True, default="")
     invite_hash = models.CharField(max_length=256, blank=True, default="")
     def __str__(self): return self.name
 
@@ -22,6 +26,8 @@ class Product(models.Model):
     # observations take precedence once they are available.
     baseline_daily_demand = models.FloatField(default=0)
     dispensing_class = models.CharField(max_length=3, choices=[("OTC", "OTC"), ("Rx", "Rx")], blank=True, default="")
+    pack_size = models.CharField(max_length=80, blank=True, default="")
+    key_details = models.TextField(blank=True, default="")
     image_url = models.URLField(max_length=500, blank=True, default="")
     photo_data = models.TextField(blank=True, default="")
     class Meta:
@@ -89,7 +95,7 @@ class PickupOrder(models.Model):
     request_key = models.UUIDField(unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField(db_index=True)
-    status = models.CharField(max_length=12, default="HELD", db_index=True)
+    status = models.CharField(max_length=16, default="RECEIVED", db_index=True)
     # Snapshot prices and exact batch allocations for release and collection.
     items = models.JSONField(default=list)
     total = models.FloatField(default=0)

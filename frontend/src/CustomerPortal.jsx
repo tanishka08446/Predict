@@ -58,6 +58,7 @@ function ProductCard({ product: p, quantity, change, money }) {
     <div className="flex flex-1 flex-col p-3 sm:p-4">
       <p className="text-[11px] text-muted">{p.category}</p>
       <h2 className="mt-1 line-clamp-2 min-h-[2.5rem] text-sm font-semibold text-main">{p.name}</h2>
+      {(p.pack_size || p.key_details) && <p className="mt-1 line-clamp-2 min-h-[2rem] text-[10px] leading-relaxed text-muted">{[p.pack_size, p.key_details].filter(Boolean).join(' · ')}</p>}
       <div className="mt-2 flex flex-wrap gap-1.5">
         {medical && <span className="rounded-full bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-700 dark:text-sky-300">{dispensingClass(p) === 'Review' ? 'Pharmacist review' : dispensingClass(p)}</span>}
         <span className="rounded-full bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">{freshLabel(p.expiry)}</span>
@@ -102,6 +103,13 @@ export default function CustomerPortal({ user, onLogout, onUserChanged }) {
     window.addEventListener('focus', refresh)
     return () => { active = false; clearInterval(timer); window.removeEventListener('focus', refresh) }
   }, [user.store?.slug])
+  useEffect(() => {
+    if (drawer !== 'orders') return undefined
+    let active = true
+    const refreshOrders = async () => { try { const data = await api('/api/pickup-orders'); if (active) setOrders(data.orders || []) } catch { /* Keep the last visible order state while briefly offline. */ } }
+    const timer = setInterval(refreshOrders, 12000)
+    return () => { active = false; clearInterval(timer) }
+  }, [drawer])
   useEffect(() => { setLimit(PAGE_SIZE) }, [department, category, deals, search])
   const items = useMemo(() => shopperProducts(catalog.products, catalog.batches), [catalog])
   const departmentOf = (p) => isPharmacy(p) ? 'medical' : hubForProduct(p)
@@ -135,6 +143,14 @@ export default function CustomerPortal({ user, onLogout, onUserChanged }) {
     catch (cause) { setError(cause.message) }
     finally { setOrdersLoading(false) }
   }
+  const cancelOrder = async (order) => {
+    setBusy(true); setError('')
+    try {
+      await api(`/api/pickup-orders/${order.code}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'CANCELLED' }) })
+      setOrders((items) => items.map((item) => item.code === order.code ? { ...item, status: 'CANCELLED' } : item))
+      await load().catch(() => {})
+    } catch (cause) { setError(cause.message) } finally { setBusy(false) }
+  }
   const selectStore = async (slug) => {
     try {
       const data = await api('/api/store/select', post({ slug }))
@@ -166,6 +182,7 @@ export default function CustomerPortal({ user, onLogout, onUserChanged }) {
     <div className="mx-auto max-w-[1500px] px-4 py-6 sm:px-8">
       <label className="mb-4 flex items-center gap-2 text-xs font-semibold text-muted">Shopping at <select value={user.store?.slug || ''} onChange={(e) => selectStore(e.target.value)} className="control h-9 px-3">{(user.stores || []).map((s) => <option key={s.slug} value={s.slug}>{s.name}</option>)}</select></label>
       <section className="market-hero rounded-3xl p-7 text-white sm:p-12"><p className="text-xs font-semibold uppercase tracking-[.2em] text-white/85">Freshstock Storefront</p><h1 className="mt-3 max-w-2xl text-3xl font-semibold tracking-tight sm:text-5xl">Fresh finds & pharmacy essentials</h1><p className="mt-3 max-w-xl text-sm text-white/90">Welcome, {user.full_name}. Browse available stock and reserve it for in-store pickup.</p></section>
+      {catalog.store && [catalog.store.address, catalog.store.opening_hours, catalog.store.pickup_instructions, catalog.store.contact_phone].some(Boolean) && <section aria-label="Store and pickup information" className="mt-4 grid gap-3 rounded-2xl border border-line bg-panel p-4 sm:grid-cols-2 lg:grid-cols-4">{catalog.store.address && <div><p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Store address</p><p className="mt-1 text-xs">{catalog.store.address}</p></div>}{catalog.store.opening_hours && <div><p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Opening hours</p><p className="mt-1 text-xs">{catalog.store.opening_hours}</p></div>}{catalog.store.pickup_instructions && <div><p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Pickup</p><p className="mt-1 text-xs">{catalog.store.pickup_instructions}</p></div>}{catalog.store.contact_phone && <div><p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Contact</p><a className="mt-1 inline-block text-xs font-semibold text-forest underline" href={`https://wa.me/${String(catalog.store.contact_phone).replace(/\D/g, '')}`} target="_blank" rel="noreferrer">WhatsApp store</a></div>}</section>}
       {error && !drawer && <p role="alert" className="mt-4 rounded-xl bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300">{error}</p>}
       <div className="my-6 flex flex-wrap items-center gap-3"><div className="relative min-w-[180px] flex-1"><Search size={16} className="absolute left-3 top-3 text-muted"/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search products or SKU" className="control h-10 w-full pl-9 pr-3 text-sm"/></div>
         <select aria-label="Department" value={department} onChange={(e) => { setDepartment(e.target.value); setCategory('all') }} className="control h-10 px-3 text-xs"><option value="all">All departments</option><option value="grocery">Mall & Grocery</option><option value="medical">Pharmacy & Medicines</option><option value="shopping">Shopping</option></select>
@@ -202,10 +219,12 @@ export default function CustomerPortal({ user, onLogout, onUserChanged }) {
       {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
       {ordersLoading ? <p className="text-sm text-muted">Loading orders…</p> : !orders.length ? <p className="text-sm text-muted">No pickup orders yet.</p> :
         <div className="space-y-3"><p className="rounded-xl bg-emerald-500/10 p-3 text-sm font-semibold text-emerald-700 dark:text-emerald-300">Total savings {money(orders.reduce((sum, order) => sum + Number(order.savings || 0), 0))}</p>{orders.map((order) => <article key={order.code} className="rounded-xl border border-line p-4">
-          <div className="flex justify-between gap-2"><strong className="text-sm">Pickup {order.code}</strong><span className="text-xs font-semibold text-forest dark:text-accent">{order.status}</span></div>
+          <div className="flex justify-between gap-2"><strong className="text-sm">Pickup {order.code}</strong><span className="text-xs font-semibold text-forest dark:text-accent">{{ RECEIVED: 'Received', PREPARING: 'Preparing', READY: 'Ready for pickup', COLLECTED: 'Collected', CANCELLED: 'Cancelled', EXPIRED: 'Expired' }[order.status] || order.status}</span></div>
+          {['RECEIVED', 'PREPARING', 'READY', 'COLLECTED'].includes(order.status) && <div className="mt-3 flex gap-1" aria-label={`Order status: ${order.status}`}>{['RECEIVED', 'PREPARING', 'READY', 'COLLECTED'].map((step, index) => <span key={step} className={`h-1.5 flex-1 rounded-full ${index <= ['RECEIVED', 'PREPARING', 'READY', 'COLLECTED'].indexOf(order.status) ? 'bg-emerald-500' : 'bg-subtle'}`}/>)}</div>}
           <p className="mt-2 text-xs text-muted"><Clock3 size={12} className="mr-1 inline"/>Hold until {dateTime(order.expires_at)}</p>
           <p className="mt-2 text-xs text-muted">{order.items.map((item) => item.name + ' × ' + item.quantity).join(', ')}</p>
           <p className="mt-2 text-sm font-semibold">Total {money(order.total)} · Saved {money(order.savings)}</p>
+          {['RECEIVED', 'PREPARING'].includes(order.status) && <button disabled={busy} onClick={() => cancelOrder(order)} className="mt-3 rounded-lg border border-red-500/20 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-50">{busy ? 'Cancelling…' : 'Cancel reservation'}</button>}
         </article>)}</div>}
     </Drawer>}
   </main>

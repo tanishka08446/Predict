@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 export default function StoreSettings({ user, onUserChanged }) {
-  const [details, setDetails] = useState(user.store || { name: '', store_type: 'general', currency: 'INR', logo_url: '' })
+  const [details, setDetails] = useState(user.store || { name: '', store_type: 'general', currency: 'INR', logo_url: '', address: '', opening_hours: '', pickup_instructions: '', contact_phone: '' })
   const [slug, setSlug] = useState('')
   const [code, setCode] = useState('')
   const [newName, setNewName] = useState('')
@@ -30,6 +30,10 @@ export default function StoreSettings({ user, onUserChanged }) {
       <div className="grid grid-cols-2 gap-2"><label className="text-xs font-semibold">Type<select value={details.store_type} onChange={field('store_type')} className="mt-1 h-10 w-full rounded-lg border border-[#C6A77D] bg-white px-2">{['general','grocery','pharmacy','bakery'].map((v) => <option key={v}>{v}</option>)}</select></label>
       <label className="text-xs font-semibold">Currency<select value={details.currency} onChange={field('currency')} className="mt-1 h-10 w-full rounded-lg border border-[#C6A77D] bg-white px-2">{['INR','USD','EUR','GBP','JPY','AED'].map((v) => <option key={v}>{v}</option>)}</select></label></div>
       <label className="block text-xs font-semibold">Logo URL (optional)<input type="url" value={details.logo_url || ''} onChange={field('logo_url')} className="mt-1 h-10 w-full rounded-lg border border-[#C6A77D] bg-white px-3"/></label>
+      <label className="block text-xs font-semibold">Store address<input maxLength={255} value={details.address || ''} onChange={field('address')} placeholder="Street, area, city" className="mt-1 h-10 w-full rounded-lg border border-[#C6A77D] bg-white px-3"/></label>
+      <label className="block text-xs font-semibold">Opening hours<input maxLength={255} value={details.opening_hours || ''} onChange={field('opening_hours')} placeholder="Mon–Sat · 9:00 AM–8:00 PM" className="mt-1 h-10 w-full rounded-lg border border-[#C6A77D] bg-white px-3"/></label>
+      <label className="block text-xs font-semibold">Contact / WhatsApp<input type="tel" maxLength={32} value={details.contact_phone || ''} onChange={field('contact_phone')} placeholder="+91…" className="mt-1 h-10 w-full rounded-lg border border-[#C6A77D] bg-white px-3"/></label>
+      <label className="block text-xs font-semibold">Pickup instructions<textarea rows={3} value={details.pickup_instructions || ''} onChange={field('pickup_instructions')} placeholder="Where customers should go and what to bring" className="mt-1 w-full rounded-lg border border-[#C6A77D] bg-white px-3 py-2"/></label>
       <button disabled={busy} className="rounded-lg bg-[#3F6A3B] px-4 py-2 text-xs font-semibold text-white">Save details</button>
     </form>
     <div className="border-t border-[#C6A77D] pt-3"><label className="block text-xs font-semibold">Active store<select value={user.store?.slug || ''} onChange={(e) => request('store/select', { slug: e.target.value })} className="mt-1 h-10 w-full rounded-lg border border-[#C6A77D] bg-white px-2">{(user.stores || []).map((s) => <option key={s.slug} value={s.slug}>{s.name}</option>)}</select></label>

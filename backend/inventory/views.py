@@ -53,7 +53,12 @@ def _dashboard(store):
     expire_holds(store)
     products = list(Product.objects.filter(store=store).order_by("name"))
     batches = list(Batch.objects.filter(product__store=store, disposed=False).select_related("product").order_by("predicted_expiry", "printed_expiry", "id"))
-    sales = {p.id: _sales(p.id) for p in products}
+    # One query for the store's sales history avoids an N+1 query on large
+    # inventories (the import endpoint returns this dashboard after upload).
+    product_ids = [p.id for p in products]
+    sales = {pid: [] for pid in product_ids}
+    for sale in SalesLog.objects.filter(product_id__in=product_ids).order_by("date").iterator():
+        sales.setdefault(sale.product_id, []).append(sale)
     rows, inventory_value, risk_value, savings, waste_units = [], 0, 0, 0, 0
     ahead={}
     for b in batches:
@@ -383,34 +388,104 @@ def import_inventory_csv(request):
     upload=request.FILES.get("file")
     if not upload or not upload.name.lower().endswith(".csv"): return Response({"detail":"Upload a .csv inventory file."},status=400)
     try:
-        rows=list(csv.DictReader(StringIO(upload.read(5*1024*1024+1).decode("utf-8-sig"))))
-        created=0
-        existing_skus=set(Product.objects.filter(store=request.user.store).values_list("sku", flat=True)) if request.data.get("skip_existing") == "1" else set()
+        raw = upload.read(5*1024*1024+1)
+        if len(raw) > 5*1024*1024: return Response({"detail":"CSV exceeds the 5 MB upload limit."}, status=413)
+        rows=list(csv.DictReader(StringIO(raw.decode("utf-8-sig"))))
+        if not rows: return Response({"detail":"The CSV has no inventory rows."}, status=422)
+
+        # Parse and validate the complete file before opening a transaction, so
+        # one malformed row cannot leave a partially imported catalogue.
+        parsed=[]
+        from django.core.validators import URLValidator
+        url_validator=URLValidator(schemes=["http", "https"])
+        for n,row in enumerate(rows,start=2):
+            data={str(k or "").strip().lower().replace(" ","_"):str(v or "").strip() for k,v in row.items()}
+            sku=data.get("sku","").upper(); name=data.get("product_name") or data.get("product") or data.get("name")
+            if not sku or not name: raise ValueError(f"Row {n}: SKU and product_name are required.")
+            category=data.get("category") or "Uncategorized"; category_key=category.lower()
+            default_temp=4 if any(term in category_key for term in ("fruit", "vegetable", "dairy", "meat", "produce")) else 20
+            image=data.get("image_url") or data.get("product_image_url") or ""
+            if len(image)>500: raise ValueError(f"Row {n}: Image URL exceeds 500 characters.")
+            if image: url_validator(image)
+            expiry=date.fromisoformat(data["printed_expiry"])
+            received=date.fromisoformat(data.get("received_date") or min(date.today(),expiry).isoformat())
+            qty=int(data["quantity"])
+            if qty < 0: raise ValueError(f"Row {n}: Quantity cannot be negative.")
+            prior=float(data.get("daily_demand_prior") or data.get("daily_demand_forecast") or 0)
+            price=float(data.get("base_price") or data.get("unit_price") or 0)
+            optimal=float(data.get("optimal_temp") or default_temp)
+            temp=float(data.get("current_temp") or data.get("optimal_temp") or optimal)
+            if min(prior,price) < 0: raise ValueError(f"Row {n}: Price and daily demand cannot be negative.")
+            parsed.append({"row":n,"sku":sku,"name":name,"category":category,"image":image,"expiry":expiry,
+                "received":received,"quantity":qty,"prior":prior,"price":price,"optimal":optimal,"temp":temp,
+                "dispensing":{"otc":"OTC","rx":"Rx"}.get((data.get("dispensing_class") or "").lower(),"")})
+
+        store=request.user.store
+        skip_existing=str(request.data.get("skip_existing", "")).lower() in ("1","true","yes")
         with transaction.atomic():
-            for n,row in enumerate(rows,start=2):
-                data={str(k or "").strip().lower().replace(" ","_"):str(v or "").strip() for k,v in row.items()}
-                sku=data.get("sku","").upper(); name=data.get("product_name") or data.get("product") or data.get("name")
-                if not sku or not name: raise ValueError(f"Row {n}: SKU and product_name are required.")
-                p=Product.objects.filter(store=request.user.store, sku=sku).first()
-                category=data.get("category") or "Uncategorized"
-                category_key=category.lower()
-                default_temp=4 if any(term in category_key for term in ("fruit", "vegetable", "dairy", "meat", "produce")) else 20
-                prior=float(data.get("daily_demand_prior") or data.get("daily_demand_forecast") or 0)
-                image = data.get("image_url") or data.get("product_image_url") or ""
-                dispensing = {"otc": "OTC", "rx": "Rx"}.get((data.get("dispensing_class") or "").lower(), "")
-                if len(image) > 500: raise ValueError(f"Row {n}: Image URL exceeds 500 characters.")
-                from django.core.validators import URLValidator
-                if image: URLValidator(schemes=["http", "https"])(image)
-                if not p: p=Product.objects.create(store=request.user.store, sku=sku,name=name,category=category,base_price=float(data.get("base_price") or data.get("unit_price") or 0),optimal_temp=float(data.get("optimal_temp") or default_temp),baseline_daily_demand=prior,dispensing_class=dispensing,image_url=image or resolve_image(name, category))
-                elif prior > 0 and p.baseline_daily_demand <= 0: p.baseline_daily_demand=prior; p.save(update_fields=["baseline_daily_demand"])
-                if image and (p.image_url != image or p.photo_data): p.image_url=image; p.photo_data=""; p.save(update_fields=["image_url","photo_data"])
-                elif not p.image_url and not p.photo_data:
-                    p.image_url=resolve_image(name, category); p.save(update_fields=["image_url"])
-                if sku in existing_skus: continue
-                expiry=date.fromisoformat(data["printed_expiry"]); received=date.fromisoformat(data.get("received_date") or min(date.today(), expiry).isoformat()); qty=int(data["quantity"]); temp=float(data.get("current_temp") or data.get("optimal_temp") or p.optimal_temp)
-                b=Batch.objects.create(product=p,quantity=qty,received_date=received,printed_expiry=expiry,predicted_expiry=expiry,current_temp=temp,status="healthy")
-                _recalc(b,p); b.save(update_fields=["predicted_expiry","status"]); _log("STOCK_ADDED",p,b,qty,qty,qty*p.base_price,"Imported from inventory CSV",request); created+=1
-        return Response({"created_batches":created,"dashboard":_dashboard(request.user.store)})
+            product_map={p.sku:p for p in Product.objects.filter(store=store,sku__in={x["sku"] for x in parsed})}
+            if skip_existing:
+                parsed=[row for row in parsed if row["sku"] not in product_map]
+            new_products=[]
+            for row in parsed:
+                p=product_map.get(row["sku"])
+                if p is None:
+                    p=Product(store=store,sku=row["sku"],name=row["name"],category=row["category"],base_price=row["price"],
+                        optimal_temp=row["optimal"],baseline_daily_demand=row["prior"],dispensing_class=row["dispensing"],
+                        image_url=row["image"] or resolve_image(row["name"],row["category"]))
+                    product_map[row["sku"]]=p; new_products.append(p)
+                else:
+                    changed=[]
+                    if row["prior"]>0 and p.baseline_daily_demand<=0: p.baseline_daily_demand=row["prior"]; changed.append("baseline_daily_demand")
+                    if row["image"] and (p.image_url!=row["image"] or p.photo_data):
+                        p.image_url=row["image"]; p.photo_data=""; changed.extend(("image_url","photo_data"))
+                    elif not p.image_url and not p.photo_data: p.image_url=resolve_image(row["name"],row["category"]); changed.append("image_url")
+                    if changed: p._import_update_fields=list(dict.fromkeys(changed))
+            if new_products: Product.objects.bulk_create(new_products,batch_size=500)
+            updates=[p for p in product_map.values() if getattr(p,"_import_update_fields",None)]
+            for field in ("baseline_daily_demand","image_url","photo_data"):
+                field_rows=[p for p in updates if field in p._import_update_fields]
+                if field_rows: Product.objects.bulk_update(field_rows,[field],batch_size=500)
+
+            products_by_id={p.id:p for p in product_map.values()}
+            ids=list(products_by_id)
+            sales_by_product={pid:[] for pid in ids}
+            for sale in SalesLog.objects.filter(product_id__in=ids).order_by("date").iterator():
+                sales_by_product.setdefault(sale.product_id,[]).append(sale)
+            # Existing FEFO stock is loaded once; subsequent imported batches
+            # update this in-memory prior-stock map without per-row SQL queries.
+            existing_by_product={pid:[] for pid in ids}
+            for existing in Batch.objects.filter(product_id__in=ids,disposed=False,quantity__gt=0,
+                    predicted_expiry__gte=date.today(),printed_expiry__gte=date.today()).only(
+                        "id","product_id","quantity","predicted_expiry","printed_expiry").iterator():
+                existing_by_product.setdefault(existing.product_id,[]).append(
+                    ((existing.predicted_expiry,existing.printed_expiry,existing.id),existing.quantity))
+            prepared=[]
+            for row in parsed:
+                p=product_map[row["sku"]]
+                predicted=predict_effective_expiry(row["expiry"],row["received"],p.optimal_temp,row["temp"])
+                prepared.append((p.id,predicted,row["expiry"],row["row"],p,row))
+            prepared.sort(key=lambda item:(item[0],item[1],item[2],item[3]))
+            imported_ahead={pid:0 for pid in ids}
+            batch_rows=[]
+            staff=request.user.full_name
+            for _,predicted,_,_,p,row in prepared:
+                b=Batch(product=p,quantity=row["quantity"],received_date=row["received"],printed_expiry=row["expiry"],
+                    predicted_expiry=predicted,current_temp=row["temp"],status="healthy")
+                current_key=(predicted,row["expiry"])
+                prior_stock=(sum(qty for key,qty in existing_by_product.get(p.id,[]) if key[:2]<current_key)
+                    + imported_ahead.get(p.id,0)) if predicted>=date.today() and row["expiry"]>=date.today() else 0
+                risk=calculate_waste_risk(p.id,b.quantity,predicted,sales_by_product.get(p.id,[]),optimal_temp=p.optimal_temp,
+                    current_temp=b.current_temp,printed_expiry=b.printed_expiry,baseline_daily_demand=p.baseline_daily_demand,prior_stock=prior_stock)
+                b.status=risk["status"].lower(); batch_rows.append((b,p,row))
+                if predicted>=date.today() and row["expiry"]>=date.today(): imported_ahead[p.id]=imported_ahead.get(p.id,0)+max(0,b.quantity)
+            created_batches=[x[0] for x in batch_rows]
+            if created_batches: Batch.objects.bulk_create(created_batches,batch_size=500)
+            logs=[ActivityLog(store=store,user_id=request.user.id,staff_name=staff,action_type="STOCK_ADDED",product_id=p.id,
+                product_name=p.name,sku=p.sku,batch_id=b.id,quantity_delta=row["quantity"],units_affected=row["quantity"],
+                financial_impact=round(row["quantity"]*p.base_price,2),details="Imported from inventory CSV") for b,p,row in batch_rows]
+            if logs: ActivityLog.objects.bulk_create(logs,batch_size=500)
+        return Response({"created_batches":len(batch_rows),"dashboard":_dashboard(store)})
     except (UnicodeDecodeError, csv.Error, KeyError, ValueError, TypeError, ValidationError) as exc: return Response({"detail":str(exc)},status=422)
 
 @api_view(["POST"])

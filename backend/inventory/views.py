@@ -567,9 +567,17 @@ def history_export(request):
 @api_view(["POST"])
 def trigger_alerts(request):
     if request.user.role != "staff": return Response({"detail": "Staff access required."}, status=403)
-    batches=list(Batch.objects.filter(product__store=request.user.store, disposed=False).select_related("product").order_by("predicted_expiry")); tags=[]; alerts=[]; stock={p.id:0 for p in Product.objects.filter(store=request.user.store)}
+    products=list(Product.objects.filter(store=request.user.store).order_by("name"))
+    product_ids=[p.id for p in products]
+    sales_by_product={pid:[] for pid in product_ids}
+    for sale in SalesLog.objects.filter(product_id__in=product_ids).order_by("date").iterator():
+        sales_by_product.setdefault(sale.product_id,[]).append(sale)
+    batches=list(Batch.objects.filter(product__store=request.user.store, disposed=False).select_related("product").order_by("predicted_expiry","printed_expiry","id"))
+    tags=[]; alerts=[]; stock={p.id:0 for p in products}; ahead={}
     for b in batches:
-        p=b.product; stock[p.id]=stock.get(p.id,0)+b.quantity; risk=_risk(b)
+        p=b.product; stock[p.id]=stock.get(p.id,0)+b.quantity
+        risk=_risk(b,sales_by_product.get(p.id,[]),ahead.get(p.id,0))
+        if b.predicted_expiry>=date.today() and b.printed_expiry>=date.today(): ahead[p.id]=ahead.get(p.id,0)+max(0,b.quantity)
         level=risk["status"]
         if level not in ("AT_RISK","CRITICAL"): continue
         discount=int(risk["recommended_discount_percent"] or 20); expiry=b.predicted_expiry.isoformat(); days=max(0,int(risk["days_remaining"]))
@@ -580,8 +588,8 @@ def trigger_alerts(request):
     staff_recipients=list(request.user.store.users.filter(is_active=True,role="staff").values_list("email",flat=True).distinct())
     notifications=[{"id":"manager-near-expiry","recipient_role":"store_manager","recipient_label":"Store staff","channels":["WhatsApp preview","Email"],"kind":"near_expiry","subject":f"{len(alerts)} batches need near-expiry attention","whatsapp":{"to":"SIMULATED_STORE_MANAGER","type":"text","text":message},"email":{"to":staff_recipients,"subject":f"Freshstock inventory action required — {request.user.store.name}","body":message},"simulated":True}]
     reorders=[]
-    for p in Product.objects.filter(store=request.user.store).order_by("name"):
-        h=_sales(p.id); avg=sum(x.units_sold for x in h)/max(1,len(h)); threshold=max(1,round(avg*14)); onhand=stock.get(p.id,0)
+    for p in products:
+        h=sales_by_product.get(p.id,[]); avg=sum(x.units_sold for x in h)/max(1,len(h)); threshold=max(1,round(avg*14)); onhand=stock.get(p.id,0)
         if onhand<=threshold:
             qty=max(threshold*2-onhand,threshold); reorders.append({"product_id":p.id,"product_name":p.name,"sku":p.sku,"category":p.category,"on_hand_units":onhand,"avg_daily_sales":round(avg,1),"reorder_threshold":threshold,"recommended_reorder_units":qty})
             text=f"Reorder request: {p.name} (SKU {p.sku}) has {onhand} units on hand; 14-day reorder threshold is {threshold}. Suggested reorder: {qty} units."

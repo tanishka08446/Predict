@@ -29,7 +29,7 @@ function printTags(tags, formatCurrency) {
   return true
 }
 
-export default function AlertCenter({ onClose }) {
+export default function AlertCenter({ onClose, staffEmail }) {
   const { formatCurrency } = useCurrency()
   const [alerts, setAlerts] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -56,6 +56,25 @@ export default function AlertCenter({ onClose }) {
 
   useEffect(() => { trigger() }, [])
 
+  const gmailDraftUrl = (() => {
+    if (!alerts || !staffEmail) return ''
+    const lines = ['Freshstock inventory action required', '', 'NEAR-EXPIRY STOCK']
+    const batches = alerts.near_expiry_batches || []
+    const reorders = alerts.reorder_alerts || []
+    lines.push(...(batches.length ? batches.slice(0, 20).map((item) =>
+      `${item.status} — ${item.product_name} (SKU ${item.sku}), batch #${item.batch_id}: ${item.quantity} units; predicted expiry ${item.predicted_expiry}.`
+    ) : ['No at-risk or critical batches found.']))
+    if (batches.length > 20) lines.push(`Plus ${batches.length - 20} more batches. Review the dashboard.`)
+    lines.push('', 'LOW-STOCK REORDER REVIEW')
+    lines.push(...(reorders.length ? reorders.slice(0, 10).map((item) =>
+      `${item.product_name} (SKU ${item.sku}): ${item.on_hand_units} on hand; suggested order ${item.recommended_reorder_units} units.`
+    ) : ['No products are below their reorder point.']))
+    if (reorders.length > 10) lines.push(`Plus ${reorders.length - 10} more reorder items.`)
+    lines.push('', 'Action required: review the inventory dashboard.')
+    const params = new URLSearchParams({ view: 'cm', fs: '1', to: staffEmail, su: 'Freshstock inventory action required', body: lines.join('\n') })
+    return `https://mail.google.com/mail/?${params}`
+  })()
+
   const handlePrint = () => {
     if (!alerts?.discount_tags?.length) return
     if (!printTags(alerts.discount_tags, formatCurrency)) setNotice('Allow pop-ups for this local dashboard to print tags.')
@@ -63,15 +82,17 @@ export default function AlertCenter({ onClose }) {
 
   return <div className="fixed inset-0 z-40 bg-slate-950/40 backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <aside role="dialog" aria-modal="true" aria-labelledby="alert-center-title" className="absolute inset-y-0 right-0 flex w-full max-w-[520px] flex-col border-l border-line bg-canvas shadow-2xl">
-      <header className="flex items-center justify-between border-b border-line bg-panel px-5 py-4 sm:px-6"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-300"><Bell size={18} /></span><div><h2 id="alert-center-title" className="text-sm font-semibold text-main">Alert Center</h2><p className="mt-0.5 text-[10px] text-muted">Flash-sale actions and reorder alerts</p></div></div><div className="flex items-center gap-2"><button type="button" aria-label="Refresh alerts" onClick={trigger} disabled={busy} className="icon-button"><RefreshCw size={15} className={busy ? 'animate-spin' : ''} /></button><button type="button" aria-label="Close Alert Center" onClick={onClose} className="icon-button"><X size={16} /></button></div></header>
+      <header className="flex items-center justify-between border-b border-line bg-panel px-5 py-4 sm:px-6"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-300"><Bell size={18} /></span><div><h2 id="alert-center-title" className="text-sm font-semibold text-main">Alert Center</h2><p className="mt-0.5 text-[10px] text-muted">Flash-sale actions and reorder alerts</p></div></div><div className="flex items-center gap-2"><button type="button" aria-label="Refresh alerts" onClick={() => trigger()} disabled={busy} className="icon-button"><RefreshCw size={15} className={busy ? 'animate-spin' : ''} /></button><button type="button" aria-label="Close Alert Center" onClick={onClose} className="icon-button"><X size={16} /></button></div></header>
       <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-5">
         <div className="flex items-start gap-2.5 rounded-xl border border-sky-500/15 bg-sky-500/5 px-3.5 py-3 text-[10px] leading-relaxed text-muted"><ShieldAlert size={15} className="mt-0.5 shrink-0 text-sky-600 dark:text-sky-300" /><p>WhatsApp and supplier messages are previews. Staff email sends through Django when Gmail SMTP is configured. Customer pickup confirmations are emailed automatically from the connected Django backend.</p></div>
         {busy && <div role="status" className="flex items-center gap-2 rounded-xl border border-line bg-panel px-4 py-5 text-xs text-muted"><LoaderCircle size={15} className="animate-spin text-forest" />Scanning batches and preparing alert actions…</div>}
-        {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300"><AlertTriangle size={15} className="mt-0.5 shrink-0" /><span>{error}</span><button className="ml-auto font-semibold underline" onClick={trigger}>Retry</button></div>}
+        {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300"><AlertTriangle size={15} className="mt-0.5 shrink-0" /><span>{error}</span><button className="ml-auto font-semibold underline" onClick={() => trigger()}>Retry</button></div>}
         {alerts && <>
           <section className="grid grid-cols-3 gap-2"><div className="panel p-3"><p className="text-[9px] font-medium text-muted">At risk</p><p className="mt-1 text-xl font-semibold text-main">{alerts.summary.at_risk_batches}</p><p className="text-[9px] text-muted">batches</p></div><div className="panel p-3"><p className="text-[9px] font-medium text-muted">Sale tags</p><p className="mt-1 text-xl font-semibold text-main">{alerts.summary.discount_tags}</p><p className="text-[9px] text-muted">ready to print</p></div><div className="panel p-3"><p className="text-[9px] font-medium text-muted">Reorders</p><p className="mt-1 text-xl font-semibold text-main">{alerts.summary.supplier_reorders}</p><p className="text-[9px] text-muted">supplier alerts</p></div></section>
 
           <section className="panel overflow-hidden"><div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3"><div><h3 className="text-xs font-semibold text-main">Flash-sale discount tags</h3><p className="mt-0.5 text-[9px] text-muted">Print or download ready-to-use shelf tags</p></div><div className="flex gap-1.5"><button onClick={handlePrint} disabled={!alerts.discount_tags.length} className="control inline-flex h-8 items-center gap-1.5 px-2.5 text-[9px] font-semibold disabled:opacity-50"><Printer size={12} />Print</button><button onClick={() => downloadTags(alerts.discount_tags, formatCurrency)} disabled={!alerts.discount_tags.length} className="control inline-flex h-8 items-center gap-1.5 px-2.5 text-[9px] font-semibold disabled:opacity-50"><Download size={12} />Download</button></div></div><div className="divide-y divide-line">{alerts.discount_tags.length ? alerts.discount_tags.map((tag) => <div key={tag.tag_id} className="flex items-center gap-3 px-4 py-3"><span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${tag.status === 'CRITICAL' ? 'bg-red-500/10 text-red-600 dark:text-red-300' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'}`}><PackageCheck size={15} /></span><div className="min-w-0 flex-1"><p className="truncate text-[11px] font-semibold text-main">{tag.product_name}</p><p className="mt-0.5 text-[9px] text-muted">{tag.discount_percent}% off · Batch #{tag.batch_id} · expires {displayDate(tag.predicted_expiry)}</p></div><strong className="text-xs text-forest dark:text-accent">{formatCurrency(tag.sale_price)}</strong></div>) : <p className="px-4 py-5 text-center text-[10px] text-muted">No sale tags needed right now.</p>}</div></section>
+
+          {gmailDraftUrl && <div className="rounded-xl border border-line bg-panel p-3"><a href={gmailDraftUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-xs font-semibold text-forest dark:text-accent"><Mail size={14}/>Open Gmail draft</a><p className="mt-1 text-[10px] text-muted">Review and send manually from Gmail. Automatic delivery requires the connected Django email service.</p></div>}
 
           <section><div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-xs font-semibold text-main">Staff email alert</h3><p className="mt-0.5 text-[9px] text-muted">Serious stock and reorder summary to store staff email addresses</p></div><button type="button" disabled={busy} onClick={() => trigger(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-forest px-3 py-2 text-[9px] font-semibold text-white disabled:opacity-60"><Mail size={12}/>{busy ? 'Sending…' : 'Send email alert'}</button></div>
             {emailDelivery && <p role="status" className={`mb-2 rounded-lg p-3 text-[10px] ${emailDelivery.sent ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300' : 'bg-amber-500/10 text-amber-800 dark:text-amber-300'}`}>{emailDelivery.sent ? `Alert email sent to ${emailDelivery.recipient_count} staff address${emailDelivery.recipient_count === 1 ? '' : 'es'}.` : emailDelivery.reason === 'gmail_not_configured' ? 'Email was not sent: configure Gmail SMTP in the Django backend environment first.' : emailDelivery.reason === 'browser_demo' ? 'Email was not sent: browser demo mode has no email server. Connect Django with Gmail SMTP enabled.' : emailDelivery.reason === 'no_recipient' ? 'Email was not sent: no staff email addresses are registered for this store.' : emailDelivery.reason === 'smtp_error' ? 'Email could not be delivered. Check the Gmail SMTP settings and app password on the backend.' : 'No email was sent.'}</p>}

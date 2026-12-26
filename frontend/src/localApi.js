@@ -153,7 +153,6 @@ async function routeLocalApi(input, init = {}) {
     let account = accounts.find((item) => item.email === email && item.role === role)
     if (path.endsWith('register')) {
       if (!body.full_name || body.password.length < 10) return errorResponse('Name and a password of at least 10 characters are required.')
-      if (role === 'staff' && !body.store_slug && body.invite_code !== 'demo-access') return errorResponse('A valid store creation code is required.', 403)
       if (account) return errorResponse('This email already has an account in this portal. Choose Sign in.', 409)
       let selected = stores.find((item) => item.slug === (body.store_slug || 'default'))
       if (role === 'staff') {
@@ -234,7 +233,7 @@ async function routeLocalApi(input, init = {}) {
   }
   if (path === '/api/store/create' && method === 'POST') {
     const body = await parseBody(request)
-    if (body.invite_code !== 'demo-access' || !String(body.name || '').trim()) return errorResponse('Store name and creation code are required.', 403)
+    if (!String(body.name || '').trim()) return errorResponse('Enter your store name.')
     const slug = body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'store'
     const selected = { id: crypto.randomUUID(), slug: slug + '-' + crypto.randomUUID().slice(0, 8), name: body.name.trim(), store_type: body.store_type || 'general', currency: body.currency || 'INR', logo_url: body.logo_url || '' }
     stores.push(selected); localStorage.setItem(STORES_KEY, JSON.stringify(stores))

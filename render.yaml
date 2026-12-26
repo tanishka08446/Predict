@@ -11,8 +11,6 @@ services:
         value: production
       - key: AUTH_SECRET
         generateValue: true
-      - key: AUTH_INVITE_CODE
-        generateValue: true
       - key: DATABASE_URL
         sync: false
       - key: CORS_ORIGINS

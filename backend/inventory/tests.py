@@ -1,5 +1,4 @@
 from datetime import date, timedelta
-from unittest.mock import patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APITestCase
 from .models import Batch, Product, StaffUser, Store
@@ -34,23 +33,21 @@ class PortalTests(APITestCase):
         self.early.refresh_from_db(); self.late.refresh_from_db()
         self.assertEqual((self.early.quantity, self.late.quantity), (0, 4))
 
-    @patch.dict("os.environ", {"AUTH_INVITE_CODE": "private-code"})
     def test_registration_roles(self):
-        data = {"full_name": "New User", "email": "new@example.com", "password": "long-password-123", "role": "staff"}
-        self.assertEqual(self.client.post("/api/auth/register", data).status_code, 403)
+        data = {"full_name": "New User", "email": "new@example.com", "password": "long-password-123", "role": "staff", "store_name": "New Store"}
+        self.assertEqual(self.client.post("/api/auth/register", data).status_code, 201)
         data["role"] = "customer"
         response = self.client.post("/api/auth/register", data)
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["user"]["role"], "customer")
 
-    @patch.dict("os.environ", {"AUTH_INVITE_CODE": "private-code"})
     def test_same_email_can_use_both_portals(self):
         data = {"full_name": "New User", "email": "both@example.com", "password": "long-password-123", "role": "customer"}
         self.assertEqual(self.client.post("/api/auth/register", data).status_code, 201)
         login = {"email": data["email"], "password": data["password"], "role": "staff"}
         response = self.client.post("/api/auth/login", login)
         self.assertEqual(response.data["suggested_role"], "customer")
-        data.update(role="staff", invite_code="private-code", store_name="New Store")
+        data.update(role="staff", store_name="New Store")
         self.assertEqual(self.client.post("/api/auth/register", data).status_code, 201)
         self.assertEqual(self.client.post("/api/auth/login", login).data["user"]["role"], "staff")
         self.assertEqual(self.client.post("/api/auth/register", data).status_code, 409)

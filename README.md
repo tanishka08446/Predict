@@ -54,7 +54,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. Choose **Create account** and use the local development invite code `demo-access`. Passwords must be at least 10 characters. The invite code is only a development default; configure a private code before deploying. The local Vite proxy targets the API at port 8003.
+Open `http://localhost:5173`. Choose **Create account**. Staff can create a new isolated store directly; joining an existing store still requires its staff invitation code. Passwords must be at least 10 characters. The local Vite proxy targets the API at port 8003.
 
 Add a product and its first batch from **Scan / Add First Batch**, or import a CSV from the onboarding card. For an optional practice catalog, use **Store settings → Load Sample Demo Data** in an empty store. Clear this store only from the explicit **Clear All Store Data** action; it asks for the exact confirmation phrase and keeps staff accounts.
 
@@ -62,21 +62,21 @@ Signed-in teammates share the inventory of their active store. Staff can switch 
 
 ### Connect the GitHub Pages site to a shared store
 
-GitHub Pages only hosts the frontend; it cannot run Django or provide a shared database. Deploy `/backend` to an HTTPS Python web host and attach a persistent PostgreSQL database. Configure the backend environment with `APP_ENV=production`, `ALLOWED_HOSTS=<api-hostname>`, `CORS_ORIGINS=https://tanishka08446.github.io`, `DATABASE_URL=<postgres-connection-url>`, a random `AUTH_SECRET`, and a private `AUTH_INVITE_CODE`. Start it with `python manage.py migrate && gunicorn freshstock_backend.wsgi:application --bind 0.0.0.0:$PORT`. Then add the repository variable **Settings → Secrets and variables → Actions → Variables** → `VITE_API_URL` with the HTTPS API origin and push to `main` (or run the Pages workflow). New sign-ins and stock changes from both browsers will then use the same database. Existing browser-local inventories remain separate and must be imported into the shared workspace once; they are not automatically merged. Keep the backend and database credentials private.
+GitHub Pages only hosts the frontend; it cannot run Django or provide a shared database. Deploy `/backend` to an HTTPS Python web host and attach a persistent PostgreSQL database. Configure the backend environment with `APP_ENV=production`, `ALLOWED_HOSTS=<api-hostname>`, `CORS_ORIGINS=https://tanishka08446.github.io`, `DATABASE_URL=<postgres-connection-url>`, and a random `AUTH_SECRET`. Staff can create a new isolated store during registration; joining an existing store requires a per-store invitation. Start it with `python manage.py migrate && gunicorn freshstock_backend.wsgi:application --bind 0.0.0.0:$PORT`. Then add the repository variable **Settings → Secrets and variables → Actions → Variables** → `VITE_API_URL` with the HTTPS API origin and push to `main` (or run the Pages workflow). New sign-ins and stock changes from both browsers will then use the same database. Existing browser-local inventories remain separate and must be imported into the shared workspace once; they are not automatically merged. Keep the backend and database credentials private.
 
 ## Deploy on a server with Docker Compose
 
 1. Point a domain such as `inventory.example.com` to a server that can accept inbound ports 80 and 443.
-2. Copy `.env.example` to `.env`. Set `SITE_ADDRESS` and `CORS_ORIGINS` to that domain, and replace `AUTH_SECRET` and `AUTH_INVITE_CODE` with private random values. For example, generate a secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+2. Copy `.env.example` to `.env`. Set `SITE_ADDRESS` and `CORS_ORIGINS` to that domain, and replace `AUTH_SECRET` with a private random value. For example, generate a secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 3. Start the app:
 
 ```sh
 docker compose up -d --build
 ```
 
-Caddy obtains and renews HTTPS certificates for the configured domain. The site, API, and session cookie use that same HTTPS origin. The database lives in the persistent `freshstock_data` Docker volume. Startup creates empty database tables only; it never loads sample inventory. Invite teammates with the private value in `AUTH_INVITE_CODE`.
+Caddy obtains and renews HTTPS certificates for the configured domain. The site, API, and session cookie use that same HTTPS origin. The database lives in the persistent `freshstock_data` Docker volume. Startup creates empty database tables only; it never loads sample inventory. Invite teammates by generating a store invitation in **Store settings**.
 
-Open the HTTPS URL on a phone and use the browser’s **Add to Home Screen** option to install Freshstock. Keep the server and persistent volume backed up. This compose setup runs one server and database for all stores. Keep backups and configure a private staff creation code before deployment.
+Open the HTTPS URL on a phone and use the browser’s **Add to Home Screen** option to install Freshstock. Keep the server and persistent volume backed up. This compose setup runs one server and database for all stores.
 
 ## Authentication and API
 
@@ -119,7 +119,7 @@ The dashboard’s **AI Engine Status & Explainability** panel lists the model co
 
 ## Staff and shopper portals
 
-Choose **Staff / Salesman** or **Customer / Shopper** on the sign-in screen. Staff registration requires the configured `AUTH_INVITE_CODE`. Customers can register without a code. The GitHub Pages browser demo also offers guest shopping and uses `demo-access` for local staff registration.
+Choose **Staff / Salesman** or **Customer / Shopper** on the sign-in screen. Staff can create a new isolated store without a global code. Joining an existing store requires its staff invitation. Customers can register without a code. The GitHub Pages browser demo also offers guest shopping.
 
 Staff can import Excel/CSV inventory using **Import Excel** and download the visible inventory using **Export Excel**. CSV columns can include `Product Image URL` or `image_url`. Product photos load lazily and use category fallbacks when unavailable.
 
@@ -134,7 +134,7 @@ Real email is sent by the Django backend using Gmail SMTP. Copy the Gmail settin
 
 ## Store onboarding and product photos
 
-On the staff registration screen, choose **Create store** and enter the company name, type, currency and optional logo URL. Use the private `AUTH_INVITE_CODE` configured on the Django server. The Pages demo uses `demo-access`. To join an existing store, select **Join store** and enter the invitation generated in **Store settings**. Staff can switch authorized stores, generate invitations, join another store, or create another store from settings. Customers select a store in the storefront.
+On the staff registration screen, choose **Create store** and enter the company name, type, currency and optional logo URL. No global creation code is required for a new isolated store. To join an existing store, select **Join store** and enter the invitation generated in **Store settings**. Staff can switch authorized stores, generate invitations, join another store, or create another store from settings. Customers select a store in the storefront.
 
 Run `python manage.py migrate` when deploying the backend. Existing records are assigned to **Main Store**. Product SKUs are unique within each store. Store currency is a display and pricing denomination, with no automatic exchange-rate conversion.
 

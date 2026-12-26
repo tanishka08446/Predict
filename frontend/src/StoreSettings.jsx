@@ -5,7 +5,6 @@ export default function StoreSettings({ user, onUserChanged }) {
   const [slug, setSlug] = useState('')
   const [code, setCode] = useState('')
   const [newName, setNewName] = useState('')
-  const [createCode, setCreateCode] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const field = (key) => (e) => setDetails({ ...details, [key]: e.target.value })
@@ -41,9 +40,8 @@ export default function StoreSettings({ user, onUserChanged }) {
       <button disabled={busy} className="rounded-lg border border-[#C6A77D] px-3 py-2 text-xs font-semibold">Join store</button>
     </form>
     <details className="border-t border-[#C6A77D] pt-3"><summary className="cursor-pointer text-xs font-semibold">Create another store</summary>
-      <form onSubmit={(e) => { e.preventDefault(); request('store/create', { name: newName, invite_code: createCode, store_type: 'general', currency: details.currency }) }} className="mt-2 space-y-2">
+      <form onSubmit={(e) => { e.preventDefault(); request('store/create', { name: newName, store_type: 'general', currency: details.currency }) }} className="mt-2 space-y-2">
         <input required placeholder="New store name" value={newName} onChange={(e) => setNewName(e.target.value)} className="h-9 w-full rounded-lg border border-[#C6A77D] bg-white px-3 text-xs"/>
-        <input required placeholder="Store creation code" value={createCode} onChange={(e) => setCreateCode(e.target.value)} className="h-9 w-full rounded-lg border border-[#C6A77D] bg-white px-3 text-xs"/>
         <button disabled={busy} className="rounded-lg bg-[#3F6A3B] px-3 py-2 text-xs font-semibold text-white">Create store</button>
       </form>
     </details>

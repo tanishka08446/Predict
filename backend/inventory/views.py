@@ -110,7 +110,6 @@ def _public_user(user):
 @permission_classes([AllowAny])
 def auth_register(request):
     name=str(request.data.get("full_name", "")).strip(); email=str(request.data.get("email", "")).strip().lower(); password=str(request.data.get("password", ""))
-    invite=os.getenv("AUTH_INVITE_CODE", "demo-access" if os.getenv("APP_ENV", "development") != "production" else "")
     if not name or not email or len(password)<10: return Response({"detail":"Name, email, and a password of at least 10 characters are required."},status=422)
     role = request.data.get("role", "customer")
     if role not in ("staff", "customer"): return Response({"detail":"Invalid account role."},status=400)
@@ -121,8 +120,6 @@ def auth_register(request):
         if not store or not store.invite_hash or not check_password(str(request.data.get("invite_code") or ""), store.invite_hash):
             return Response({"detail":"A valid invitation from this store is required."},status=403)
     elif role == "staff":
-        if not invite or not secrets.compare_digest(str(request.data.get("invite_code") or ""), invite):
-            return Response({"detail":"A valid store creation code is required."},status=403)
         details={"name":request.data.get("store_name"), "store_type":request.data.get("store_type","general"),
                  "currency":request.data.get("currency","INR"), "logo_url":request.data.get("logo_url","")}
         serializer=StoreSerializer(data=details)
@@ -215,9 +212,6 @@ def join_store(request):
 
 @api_view(["POST"])
 def create_store(request):
-    invite=os.getenv("AUTH_INVITE_CODE", "demo-access" if os.getenv("APP_ENV", "development") != "production" else "")
-    if not invite or not secrets.compare_digest(str(request.data.get("invite_code") or ""), invite):
-        return Response({"detail":"A valid store creation code is required."},status=403)
     serializer=StoreSerializer(data={k:request.data.get(k) for k in ("name","store_type","currency","logo_url") if k in request.data})
     if not serializer.is_valid(): return Response(serializer.errors,status=400)
     from django.utils.text import slugify
